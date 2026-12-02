@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   Activity,
   ArrowUpDown,
   Check,
+  Download,
   Globe,
   Link2,
   Loader2,
@@ -19,7 +21,6 @@ import {
   ShieldCheck,
   Star,
   Trash2,
-  Wifi,
   X,
 } from "lucide-react";
 import "./App.css";
@@ -33,6 +34,7 @@ import type {
   ProxyMode,
   ServerNodeDto,
   SubscriptionInfo,
+  UpdateInfo,
 } from "./types";
 
 const PROTOCOLS = ["all", "vless", "vmess", "trojan", "ss", "hy2"] as const;
@@ -52,7 +54,7 @@ function formatExpire(ts: number | null | undefined): string {
 }
 
 function latencyColor(ms: number | null): string {
-  if (ms == null) return "text-slate-500";
+  if (ms == null) return "text-zinc-600";
   if (ms < 100) return "text-emerald-400";
   if (ms < 250) return "text-amber-400";
   return "text-rose-400";
@@ -80,6 +82,7 @@ export function App() {
   const [deepLinkPrompt, setDeepLinkPrompt] = useState<DeepLinkPayload | null>(null);
   const [tunAdminPrompt, setTunAdminPrompt] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [settings, setSettings] = useState<AppSettings>({
     mixed_port: 10808,
     remote_dns: "1.1.1.1",
@@ -114,6 +117,14 @@ export function App() {
     invoke<InitialStateDto>("get_initial_state")
       .then(applyInitialState)
       .catch((err) => setErrorBanner(String(err)));
+
+    invoke<UpdateInfo | null>("check_for_updates")
+      .then((info) => {
+        if (info) setUpdateInfo(info);
+      })
+      .catch(() => {
+        // Ignore offline/update check errors silently
+      });
 
     const unlistenStatus = listen<ConnectionStatus>("connection-status", (e) => {
       setStatus(e.payload);
@@ -299,7 +310,6 @@ export function App() {
     }
   };
 
-  // Instant in-memory filtering & sorting for 1000+ servers
   const filteredNodes = useMemo(() => {
     const q = search.trim().toLowerCase();
     let list = nodes.filter((n) => {
@@ -328,89 +338,97 @@ export function App() {
   const rowVirtualizer = useVirtualizer({
     count: filteredNodes.length,
     getScrollElement: () => listParentRef.current,
-    estimateSize: () => 58,
+    estimateSize: () => 52,
     overscan: 12,
   });
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-[#07090e] text-slate-200">
-      {/* Left Sidebar: Brand, Connect, Mode & Subscriptions */}
-      <aside className="flex w-80 shrink-0 flex-col border-r border-slate-800/80 bg-[#0b0e16]">
+    <div className="flex h-screen w-screen overflow-hidden bg-[#09090b] text-zinc-200">
+      {/* Left Sidebar */}
+      <aside className="flex w-76 shrink-0 flex-col border-r border-zinc-800/80 bg-[#101013]">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-800/70 px-5 py-4">
+        <div className="flex items-center justify-between border-b border-zinc-800/70 px-4 py-3.5">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-cyan-500/30 bg-cyan-500/10 text-cyan-400 shadow-[0_0_15px_rgba(34,211,238,0.18)]">
-              <span className="text-sm font-black tracking-tighter">N</span>
+            <div className="flex h-7 w-7 items-center justify-center rounded-md bg-zinc-100 text-zinc-950 font-bold text-xs tracking-tight">
+              N
             </div>
-            <div>
-              <h1 className="text-sm font-semibold tracking-wide text-slate-100">NyxTun</h1>
-              <p className="text-[11px] text-slate-500">sing-box • zero telemetry</p>
+            <div className="leading-tight">
+              <div className="text-[13px] font-semibold text-zinc-100">NyxTun</div>
+              <div className="text-[11px] text-zinc-500">sing-box core</div>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+
+          <div className="flex items-center gap-1.5">
             <span
-              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+              className={`inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-[11px] font-medium ${
                 status.connected
-                  ? "bg-emerald-500/15 text-emerald-400 border border-emerald-500/30"
-                  : "bg-slate-800/80 text-slate-400 border border-slate-700/60"
+                  ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/25"
+                  : "bg-zinc-900 text-zinc-500 border border-zinc-800"
               }`}
             >
               <span
                 className={`h-1.5 w-1.5 rounded-full ${
-                  status.connected ? "bg-emerald-400 animate-pulse" : "bg-slate-500"
+                  status.connected ? "bg-emerald-400" : "bg-zinc-600"
                 }`}
               />
-              {status.connected ? "Connected" : "Offline"}
+              {status.connected ? "Online" : "Offline"}
             </span>
             <button
               onClick={() => setShowSettings(true)}
               title="Настройки"
-              className="rounded-lg border border-slate-800 bg-slate-900/80 p-1.5 text-slate-400 hover:border-slate-700 hover:text-cyan-300 cursor-pointer"
+              className="rounded-md border border-zinc-800 bg-zinc-900/90 p-1.5 text-zinc-400 hover:border-zinc-700 hover:text-zinc-100 transition cursor-pointer"
             >
               <Settings className="h-3.5 w-3.5" />
             </button>
           </div>
         </div>
 
-        {/* Big Connect Button & Mode Toggle */}
-        <div className="flex flex-col items-center gap-4 border-b border-slate-800/70 px-5 py-6">
+        {/* Connection Control */}
+        <div className="flex flex-col gap-4 border-b border-zinc-800/70 px-4 py-6">
           <button
             onClick={handleToggleConnect}
             disabled={isConnecting}
-            className={`group relative flex h-28 w-28 items-center justify-center rounded-full border-2 transition-all duration-300 cursor-pointer ${
+            className={`group flex w-full flex-col items-center justify-center gap-3 rounded-xl border px-4 py-6 text-center transition cursor-pointer ${
               status.connected
-                ? "border-cyan-400/80 bg-cyan-500/10 text-cyan-300 shadow-[0_0_35px_rgba(34,211,238,0.25)] hover:bg-cyan-500/20"
-                : "border-slate-700 bg-slate-900/90 text-slate-400 hover:border-slate-500 hover:text-slate-200"
+                ? "border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/15"
+                : "border-zinc-800 bg-zinc-900/80 hover:border-zinc-700 hover:bg-zinc-900"
             } disabled:opacity-60`}
           >
-            {isConnecting ? (
-              <Loader2 className="h-9 w-9 animate-spin text-cyan-400" />
-            ) : (
-              <Power className="h-9 w-9 transition-transform group-hover:scale-105" />
-            )}
+            <div
+              className={`flex h-16 w-16 items-center justify-center rounded-full border transition ${
+                status.connected
+                  ? "border-emerald-500/50 bg-emerald-500/20 text-emerald-300"
+                  : "border-zinc-700 bg-zinc-800 text-zinc-300 group-hover:border-zinc-500 group-hover:text-white"
+              }`}
+            >
+              {isConnecting ? (
+                <Loader2 className="h-7 w-7 animate-spin" />
+              ) : (
+                <Power className="h-7 w-7" />
+              )}
+            </div>
+            <div className="w-full min-w-0">
+              <div className="text-[14px] font-semibold text-zinc-100">
+                {isConnecting
+                  ? "Применение..."
+                  : status.connected
+                  ? "Подключено"
+                  : "Подключиться"}
+              </div>
+              <div className="mt-1 truncate text-[11px] text-zinc-400">
+                {status.active_node_name ?? "Сервер не выбран"}
+              </div>
+            </div>
           </button>
 
-          <div className="text-center">
-            <p className="text-xs font-medium text-slate-300 truncate max-w-[240px]">
-              {status.active_node_name ?? "Сервер не выбран"}
-            </p>
-            <p className="mt-0.5 text-[11px] text-slate-500">
-              {status.connected
-                ? status.mode === "tun"
-                  ? "TUN • strict_route + DoH"
-                  : "System Proxy • 127.0.0.1:10808"
-                : "Нажмите для подключения"}
-            </p>
-          </div>
-
           {/* Mode Switcher */}
-          <div className="grid w-full grid-cols-2 rounded-xl bg-slate-900/90 p-1 border border-slate-800">
+          <div className="grid grid-cols-2 rounded-lg bg-zinc-950 p-0.5 border border-zinc-800/90">
             <button
               onClick={() => handleModeChange("system_proxy")}
-              className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium transition cursor-pointer ${
+              className={`flex items-center justify-center gap-1.5 rounded-md py-1.5 text-[12px] font-medium transition cursor-pointer ${
                 status.mode === "system_proxy"
-                  ? "bg-slate-800 text-cyan-300 shadow-sm"
-                  : "text-slate-400 hover:text-slate-200"
+                  ? "bg-zinc-800 text-zinc-100"
+                  : "text-zinc-500 hover:text-zinc-300"
               }`}
             >
               <Globe className="h-3.5 w-3.5" />
@@ -418,10 +436,10 @@ export function App() {
             </button>
             <button
               onClick={() => handleModeChange("tun")}
-              className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium transition cursor-pointer ${
+              className={`flex items-center justify-center gap-1.5 rounded-md py-1.5 text-[12px] font-medium transition cursor-pointer ${
                 status.mode === "tun"
-                  ? "bg-slate-800 text-cyan-300 shadow-sm"
-                  : "text-slate-400 hover:text-slate-200"
+                  ? "bg-zinc-800 text-zinc-100"
+                  : "text-zinc-500 hover:text-zinc-300"
               }`}
             >
               <ShieldCheck className="h-3.5 w-3.5" />
@@ -431,51 +449,48 @@ export function App() {
         </div>
 
         {/* Add Subscription / Key */}
-        <div className="border-b border-slate-800/70 p-4">
-          <label className="mb-1.5 block text-[11px] font-medium uppercase tracking-wider text-slate-400">
-            Подписка или ключ
-          </label>
+        <div className="border-b border-zinc-800/70 px-4 py-3">
           <div className="flex gap-1.5">
             <input
               type="text"
               value={inputUrl}
               onChange={(e) => setInputUrl(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && handleAddOrImport()}
-              placeholder="https://... или vless://..."
-              className="w-full rounded-lg border border-slate-800 bg-slate-900/80 px-2.5 py-1.5 text-xs text-slate-200 placeholder:text-slate-600 focus:border-cyan-500/60 focus:outline-none"
+              placeholder="URL подписки или ключ..."
+              className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-[12px] text-zinc-200 placeholder:text-zinc-600 focus:border-zinc-600 focus:outline-none"
             />
             <button
               onClick={() => handleAddOrImport()}
               disabled={isImporting || !inputUrl.trim()}
               title="Добавить"
-              className="flex shrink-0 items-center justify-center rounded-lg bg-cyan-500/20 px-2.5 text-cyan-300 border border-cyan-500/30 hover:bg-cyan-500/30 disabled:opacity-40 cursor-pointer"
+              className="flex shrink-0 items-center justify-center rounded-md bg-zinc-100 px-2.5 text-zinc-950 hover:bg-white disabled:opacity-35 transition cursor-pointer"
             >
               {isImporting ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : (
-                <Plus className="h-4 w-4" />
+                <Plus className="h-3.5 w-3.5" />
               )}
             </button>
           </div>
         </div>
 
         {/* Subscriptions List */}
-        <div className="flex-1 overflow-y-auto p-3 space-y-2">
+        <div className="flex-1 overflow-y-auto p-3 space-y-1.5">
           {subscriptions.length > 0 && (
-            <div className="flex items-center justify-between px-1 pb-0.5 text-[11px] text-slate-400">
+            <div className="flex items-center justify-between px-1 pb-1 text-[11px] text-zinc-500">
               <span>Подписки ({subscriptions.length})</span>
               {selectedSubId && (
                 <button
                   onClick={() => setSelectedSubId(null)}
-                  className="text-cyan-400 hover:text-cyan-300 cursor-pointer"
+                  className="text-zinc-300 hover:text-white cursor-pointer"
                 >
-                  Показать все
+                  Сбросить фильтр
                 </button>
               )}
             </div>
           )}
           {subscriptions.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-slate-800 p-4 text-center text-xs text-slate-500">
+            <div className="rounded-lg border border-dashed border-zinc-800 p-4 text-center text-[12px] text-zinc-500">
               Добавьте URL подписки или вставьте URI-ключ
             </div>
           ) : (
@@ -489,15 +504,15 @@ export function App() {
                 <div
                   key={sub.id}
                   onClick={() => setSelectedSubId(isSelected ? null : sub.id)}
-                  className={`rounded-xl border p-3 text-xs transition cursor-pointer ${
+                  className={`rounded-lg border p-2.5 text-[12px] transition cursor-pointer ${
                     isSelected
-                      ? "border-cyan-500/60 bg-cyan-500/10 shadow-[0_0_15px_rgba(34,211,238,0.08)]"
-                      : "border-slate-800/80 bg-slate-900/50 hover:border-slate-700"
+                      ? "border-zinc-500 bg-zinc-800/70"
+                      : "border-zinc-800/80 bg-zinc-900/50 hover:border-zinc-700"
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium text-slate-200 truncate">{sub.name}</span>
-                    <div className="flex items-center gap-1 shrink-0">
+                    <span className="font-medium text-zinc-200 truncate">{sub.name}</span>
+                    <div className="flex items-center gap-0.5 shrink-0">
                       {sub.url.startsWith("http") && (
                         <button
                           onClick={(e) => {
@@ -506,11 +521,11 @@ export function App() {
                           }}
                           disabled={refreshingSubId === sub.id}
                           title="Обновить подписку"
-                          className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-cyan-300 cursor-pointer"
+                          className="rounded p-1 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200 cursor-pointer"
                         >
                           <RefreshCw
                             className={`h-3.5 w-3.5 ${
-                              refreshingSubId === sub.id ? "animate-spin text-cyan-400" : ""
+                              refreshingSubId === sub.id ? "animate-spin text-zinc-200" : ""
                             }`}
                           />
                         </button>
@@ -522,27 +537,27 @@ export function App() {
                           handleDeleteSub(sub.id);
                         }}
                         title="Удалить"
-                        className="rounded p-1 text-slate-500 hover:bg-slate-800 hover:text-rose-400 cursor-pointer"
+                        className="rounded p-1 text-zinc-500 hover:bg-zinc-800 hover:text-rose-400 cursor-pointer"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </div>
                   </div>
 
-                  <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-400">
+                  <div className="mt-1 flex items-center justify-between text-[11px] text-zinc-500 tabular-nums">
                     <span>{sub.node_count} серв.</span>
                     <span>{formatExpire(sub.expire_timestamp)}</span>
                   </div>
 
                   {total > 0 && (
                     <div className="mt-2">
-                      <div className="mb-1 flex justify-between text-[10px] text-slate-500">
+                      <div className="mb-1 flex justify-between text-[10px] text-zinc-500 tabular-nums">
                         <span>{formatBytes(used)}</span>
                         <span>{formatBytes(total)}</span>
                       </div>
-                      <div className="h-1 w-full overflow-hidden rounded-full bg-slate-800">
+                      <div className="h-1 w-full overflow-hidden rounded-full bg-zinc-800">
                         <div
-                          className="h-full rounded-full bg-gradient-to-r from-cyan-400 to-indigo-400"
+                          className="h-full rounded-full bg-zinc-300"
                           style={{ width: `${pct}%` }}
                         />
                       </div>
@@ -555,32 +570,65 @@ export function App() {
         </div>
       </aside>
 
-      {/* Main Content: Search, Filters & Virtualized Server List */}
+      {/* Main Content */}
       <main className="flex flex-1 flex-col overflow-hidden">
+        {/* GitHub Update Banner */}
+        {updateInfo && (
+          <div className="flex items-center justify-between gap-3 border-b border-emerald-500/25 bg-emerald-500/10 px-5 py-2 text-[12px]">
+            <div className="flex items-center gap-2 min-w-0">
+              <Download className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+              <span className="truncate text-zinc-200">
+                Доступно обновление <b>NyxTun v{updateInfo.latest_version}</b>{" "}
+                <span className="text-zinc-400">(установлена v{updateInfo.current_version})</span>
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                onClick={() => openUrl(updateInfo.download_url)}
+                className="rounded-md bg-emerald-500 px-2.5 py-1 text-[11px] font-semibold text-zinc-950 hover:bg-emerald-400 cursor-pointer"
+              >
+                Скачать .exe
+              </button>
+              <button
+                onClick={() => openUrl(updateInfo.release_url)}
+                className="rounded-md border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-zinc-300 hover:bg-zinc-800 cursor-pointer"
+              >
+                GitHub
+              </button>
+              <button
+                onClick={() => setUpdateInfo(null)}
+                className="rounded p-1 text-zinc-400 hover:text-zinc-200 cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Deep Link Import Banner */}
         {deepLinkPrompt && (
-          <div className="flex items-center justify-between gap-3 border-b border-cyan-500/30 bg-cyan-500/10 px-5 py-2.5 text-xs">
+          <div className="flex items-center justify-between gap-3 border-b border-zinc-800 bg-zinc-900 px-5 py-2 text-[12px]">
             <div className="flex items-center gap-2 min-w-0">
-              <Link2 className="h-4 w-4 shrink-0 text-cyan-400" />
-              <span className="truncate text-cyan-100">
-                Импорт по ссылке ({deepLinkPrompt.kind === "url" ? "подписка" : "ключ"}):{" "}
-                <code className="text-cyan-300">{deepLinkPrompt.value}</code>
+              <Link2 className="h-3.5 w-3.5 shrink-0 text-zinc-300" />
+              <span className="truncate text-zinc-200">
+                Импорт ({deepLinkPrompt.kind === "url" ? "подписка" : "ключ"}):{" "}
+                <code className="text-zinc-400">{deepLinkPrompt.value}</code>
               </span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
               <button
                 onClick={() => handleAddOrImport(deepLinkPrompt.value, deepLinkPrompt.name)}
                 disabled={isImporting}
-                className="flex items-center gap-1 rounded-md bg-cyan-500 px-2.5 py-1 font-medium text-slate-950 hover:bg-cyan-400 cursor-pointer"
+                className="flex items-center gap-1 rounded-md bg-zinc-100 px-2.5 py-1 text-[11px] font-semibold text-zinc-950 hover:bg-white cursor-pointer"
               >
-                <Check className="h-3.5 w-3.5" />
+                <Check className="h-3 w-3" />
                 Добавить
               </button>
               <button
                 onClick={() => setDeepLinkPrompt(null)}
-                className="rounded p-1 text-slate-400 hover:text-slate-200 cursor-pointer"
+                className="rounded p-1 text-zinc-400 hover:text-zinc-200 cursor-pointer"
               >
-                <X className="h-4 w-4" />
+                <X className="h-3.5 w-3.5" />
               </button>
             </div>
           </div>
@@ -588,8 +636,8 @@ export function App() {
 
         {/* Error Banner */}
         {errorBanner && (
-          <div className="flex items-center justify-between gap-3 border-b border-rose-500/30 bg-rose-500/10 px-5 py-2 text-xs text-rose-200">
-            <span className="truncate">{errorBanner}</span>
+          <div className="flex items-center justify-between gap-3 border-b border-rose-500/25 bg-rose-500/10 px-5 py-2 text-[12px] text-rose-200">
+            <span className="truncate font-mono text-[11px]">{errorBanner}</span>
             <button
               onClick={() => setErrorBanner(null)}
               className="rounded p-0.5 text-rose-300 hover:text-white cursor-pointer"
@@ -599,28 +647,28 @@ export function App() {
           </div>
         )}
 
-        {/* Toolbar: Search, Protocol Filter, Sort & Ping All */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/70 bg-[#090c13] px-5 py-3.5">
+        {/* Toolbar */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-zinc-800/70 bg-[#0d0d10] px-5 py-3">
           <div className="relative flex-1 min-w-[200px]">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder={`Поиск среди ${nodes.length} серверов...`}
-              className="w-full rounded-xl border border-slate-800 bg-slate-900/70 py-2 pl-9 pr-3 text-xs text-slate-200 placeholder:text-slate-500 focus:border-cyan-500/60 focus:outline-none"
+              placeholder={`Поиск (${nodes.length})...`}
+              className="w-full rounded-md border border-zinc-800 bg-zinc-950 py-1.5 pl-8 pr-3 text-[12px] text-zinc-200 placeholder:text-zinc-600 focus:border-zinc-600 focus:outline-none"
             />
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1">
             {PROTOCOLS.map((proto) => (
               <button
                 key={proto}
                 onClick={() => setProtocolFilter(proto)}
-                className={`rounded-lg px-2.5 py-1.5 text-[11px] font-medium uppercase transition cursor-pointer ${
+                className={`rounded-md px-2 py-1 text-[11px] font-medium uppercase transition cursor-pointer ${
                   protocolFilter === proto
-                    ? "bg-cyan-500/20 text-cyan-300 border border-cyan-500/30"
-                    : "bg-slate-900 text-slate-400 border border-slate-800 hover:text-slate-200"
+                    ? "bg-zinc-200 text-zinc-950"
+                    : "bg-zinc-900 text-zinc-400 border border-zinc-800 hover:text-zinc-200"
                 }`}
               >
                 {proto}
@@ -628,13 +676,13 @@ export function App() {
             ))}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <button
               onClick={() => setOnlyFavorites((v) => !v)}
-              className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
+              className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[12px] font-medium transition cursor-pointer ${
                 onlyFavorites
-                  ? "border-amber-500/40 bg-amber-500/15 text-amber-300"
-                  : "border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200"
+                  ? "border-amber-500/40 bg-amber-500/10 text-amber-300"
+                  : "border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200"
               }`}
             >
               <Star className={`h-3.5 w-3.5 ${onlyFavorites ? "fill-amber-400 text-amber-400" : ""}`} />
@@ -643,25 +691,25 @@ export function App() {
 
             <button
               onClick={() => setSortByPing((v) => !v)}
-              className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
+              className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[12px] font-medium transition cursor-pointer ${
                 sortByPing
-                  ? "border-cyan-500/40 bg-cyan-500/15 text-cyan-300"
-                  : "border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200"
+                  ? "border-zinc-600 bg-zinc-800 text-zinc-100"
+                  : "border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200"
               }`}
             >
               <ArrowUpDown className="h-3.5 w-3.5" />
-              По пингу
+              Пинг
             </button>
 
             <button
               onClick={handlePingAll}
               disabled={isPinging || nodes.length === 0}
-              className="flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-40 cursor-pointer"
+              className="flex items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-800 px-2.5 py-1.5 text-[12px] font-medium text-zinc-100 hover:bg-zinc-700 disabled:opacity-40 transition cursor-pointer"
             >
               {isPinging ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-cyan-400" />
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : (
-                <Activity className="h-3.5 w-3.5 text-cyan-400" />
+                <Activity className="h-3.5 w-3.5" />
               )}
               Пинг всех
             </button>
@@ -669,17 +717,17 @@ export function App() {
         </div>
 
         {/* Virtualized Server List */}
-        <div ref={listParentRef} className="flex-1 overflow-y-auto px-5 py-3">
+        <div ref={listParentRef} className="flex-1 overflow-y-auto px-5 py-2.5">
           {filteredNodes.length === 0 ? (
-            <div className="flex h-full flex-col items-center justify-center text-slate-500">
-              <Shield className="mb-3 h-10 w-10 text-slate-700" />
-              <p className="text-sm font-medium text-slate-400">
+            <div className="flex h-full flex-col items-center justify-center text-zinc-500">
+              <Shield className="mb-2.5 h-8 w-8 text-zinc-700" />
+              <p className="text-[13px] font-medium text-zinc-400">
                 {nodes.length === 0 ? "Нет серверов" : "Ничего не найдено"}
               </p>
-              <p className="mt-1 text-xs text-slate-600">
+              <p className="mt-0.5 text-[12px] text-zinc-600">
                 {nodes.length === 0
                   ? "Добавьте подписку или ключ слева"
-                  : "Измените поисковый запрос или фильтр протокола"}
+                  : "Измените поисковый запрос или фильтры"}
               </p>
             </div>
           ) : (
@@ -705,14 +753,14 @@ export function App() {
                       height: `${virtualRow.size}px`,
                       transform: `translateY(${virtualRow.start}px)`,
                     }}
-                    className="pb-1.5"
+                    className="pb-1"
                   >
                     <button
                       onClick={() => handleSelectNode(node.id)}
-                      className={`flex h-full w-full items-center justify-between rounded-xl border px-4 text-left transition cursor-pointer ${
+                      className={`flex h-full w-full items-center justify-between rounded-lg border px-3.5 text-left transition cursor-pointer ${
                         isActive
-                          ? "border-cyan-500/50 bg-cyan-500/10 shadow-[0_0_20px_rgba(34,211,238,0.08)]"
-                          : "border-slate-800/70 bg-[#0c1018] hover:border-slate-700 hover:bg-[#101521]"
+                          ? "border-zinc-500 bg-zinc-800/75"
+                          : "border-zinc-800/70 bg-[#101014] hover:border-zinc-700 hover:bg-[#141419]"
                       }`}
                     >
                       <div className="flex items-center gap-3 min-w-0">
@@ -720,43 +768,42 @@ export function App() {
                           className={`h-2 w-2 shrink-0 rounded-full ${
                             isActive
                               ? status.connected
-                                ? "bg-emerald-400 shadow-[0_0_8px_#34d399]"
-                                : "bg-cyan-400"
-                              : "bg-slate-700"
+                                ? "bg-emerald-400"
+                                : "bg-zinc-200"
+                              : "bg-zinc-700"
                           }`}
                         />
                         {node.country && (
-                          <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold text-slate-300">
+                          <span className="shrink-0 rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-300">
                             {node.country}
                           </span>
                         )}
                         <div className="min-w-0">
-                          <div className="truncate text-xs font-medium text-slate-100">
+                          <div className="truncate text-[12.5px] font-medium text-zinc-100">
                             {node.name}
                           </div>
-                          <div className="truncate text-[11px] text-slate-500">
+                          <div className="truncate font-mono text-[11px] text-zinc-500">
                             {node.address}:{node.port}
                           </div>
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-3 shrink-0 ml-3">
-                        <span className="rounded-md border border-slate-800 bg-slate-900 px-2 py-0.5 text-[10px] font-semibold uppercase text-slate-400">
+                      <div className="flex items-center gap-2.5 shrink-0 ml-3">
+                        <span className="rounded border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-zinc-400">
                           {node.protocol}
                         </span>
                         <div
-                          className={`flex w-16 items-center justify-end gap-1 text-xs font-mono ${latencyColor(
+                          className={`w-14 text-right font-mono text-[12px] tabular-nums ${latencyColor(
                             node.latency_ms
                           )}`}
                         >
-                          <Wifi className="h-3 w-3 opacity-70" />
-                          <span>{node.latency_ms != null ? `${node.latency_ms}ms` : "—"}</span>
+                          {node.latency_ms != null ? `${node.latency_ms} ms` : "—"}
                         </div>
                         <span
                           role="button"
                           onClick={(e) => handleToggleFavorite(e, node.id)}
                           title={node.is_favorite ? "Убрать из избранного" : "В избранное"}
-                          className="rounded p-1 text-slate-500 hover:bg-slate-800 hover:text-amber-400"
+                          className="rounded p-1 text-zinc-500 hover:bg-zinc-800 hover:text-amber-400"
                         >
                           <Star
                             className={`h-3.5 w-3.5 ${
@@ -787,17 +834,17 @@ export function App() {
       {/* TUN Admin Elevation Modal */}
       {tunAdminPrompt && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4">
-          <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-[#0d111a] p-5 shadow-2xl">
+          <div className="w-full max-w-md rounded-xl border border-zinc-800 bg-[#101014] p-5 shadow-2xl">
             <div className="flex items-start gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-400 border border-amber-500/30">
-                <ShieldAlert className="h-5 w-5" />
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-400 border border-amber-500/30">
+                <ShieldAlert className="h-4 w-4" />
               </div>
               <div>
-                <h2 className="text-sm font-semibold text-slate-100">
+                <h2 className="text-[13px] font-semibold text-zinc-100">
                   Требуются права администратора
                 </h2>
-                <p className="mt-1 text-xs leading-relaxed text-slate-400">
-                  Для работы режима <span className="text-cyan-300 font-medium">TUN</span> (системный виртуальный адаптер) приложение должно быть запущено от имени администратора.
+                <p className="mt-1 text-[12px] leading-relaxed text-zinc-400">
+                  Для работы режима <span className="text-zinc-200 font-medium">TUN</span> (системный виртуальный адаптер) приложение должно быть запущено от имени администратора.
                 </p>
               </div>
             </div>
@@ -805,13 +852,13 @@ export function App() {
             <div className="mt-5 flex items-center justify-end gap-2">
               <button
                 onClick={handleCancelTunAdmin}
-                className="rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800 cursor-pointer"
+                className="rounded-md border border-zinc-700 bg-zinc-900 px-3.5 py-1.5 text-[12px] font-medium text-zinc-300 hover:bg-zinc-800 cursor-pointer"
               >
                 Отмена (System Proxy)
               </button>
               <button
                 onClick={handleRelaunchAdmin}
-                className="rounded-xl bg-cyan-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 cursor-pointer"
+                className="rounded-md bg-zinc-100 px-3.5 py-1.5 text-[12px] font-semibold text-zinc-950 hover:bg-white cursor-pointer"
               >
                 Перезапустить от админа
               </button>

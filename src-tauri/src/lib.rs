@@ -149,6 +149,35 @@ fn push_recent_node(store: &mut PersistedStore, node_id: &str) {
     store.recent_node_ids.truncate(5);
 }
 
+fn cleanup_orphaned_singbox() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let mut killed_any = false;
+        for img in [
+            "sing-box.exe",
+            "sing-box-x86_64-pc-windows-msvc.exe",
+            "sing-box-x86_64-pc-windows-gnullvm.exe",
+        ] {
+            if let Ok(out) = std::process::Command::new("taskkill")
+                .args(["/F", "/IM", img, "/T"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+            {
+                if out.status.success() {
+                    killed_any = true;
+                }
+            }
+        }
+        killed_any
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        false
+    }
+}
+
 fn stop_core_sync(state: &AppState) {
     let was_system_proxy = {
         let mut core_guard = state.core.lock().unwrap();
@@ -160,6 +189,7 @@ fn stop_core_sync(state: &AppState) {
             false
         }
     };
+    cleanup_orphaned_singbox();
     if was_system_proxy {
         let _ = sysproxy::set_system_proxy(false, "127.0.0.1", 10808);
     }
@@ -616,12 +646,20 @@ fn relaunch_as_admin(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result<
 
         let exe = std::env::current_exe()
             .map_err(|e| format!("Failed to locate executable: {e}"))?;
+        let exe_str = exe.to_string_lossy();
+
+        // Delay ~1s via elevated cmd before starting the new instance so the current
+        // instance exits and releases tauri-plugin-single-instance's lock first.
+        let cmd_args = format!("/C ping -n 2 127.0.0.1 >nul & start \"\" \"{exe_str}\"");
         let verb: Vec<u16> = std::ffi::OsStr::new("runas")
             .encode_wide()
             .chain(std::iter::once(0))
             .collect();
-        let file: Vec<u16> = exe
-            .as_os_str()
+        let file: Vec<u16> = std::ffi::OsStr::new("cmd.exe")
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let params: Vec<u16> = std::ffi::OsStr::new(&cmd_args)
             .encode_wide()
             .chain(std::iter::once(0))
             .collect();
@@ -631,9 +669,9 @@ fn relaunch_as_admin(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result<
                 std::ptr::null_mut(),
                 verb.as_ptr(),
                 file.as_ptr(),
+                params.as_ptr(),
                 std::ptr::null(),
-                std::ptr::null(),
-                0, // SW_HIDE so debug console window does not pop up
+                0, // SW_HIDE
             )
         };
         if res <= 32 {
@@ -650,6 +688,68 @@ fn relaunch_as_admin(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result<
     {
         let _ = (app, state);
         Ok(())
+    }
+}
+
+#[derive(serde::Serialize)]
+struct UpdateInfo {
+    current_version: String,
+    latest_version: String,
+    release_url: String,
+    download_url: String,
+}
+
+fn parse_semver_tuple(v: &str) -> (u64, u64, u64) {
+    let clean = v.trim().trim_start_matches('v');
+    let mut parts = clean.split('.').map(|p| p.parse::<u64>().unwrap_or(0));
+    (
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+    )
+}
+
+#[tauri::command]
+async fn check_for_updates() -> Result<Option<UpdateInfo>, String> {
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(6))
+        .user_agent("NyxTun-Updater")
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let resp = client
+        .get("https://github.com/VampVS/NyxTun/releases/latest")
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let location = resp
+        .headers()
+        .get("location")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+
+    let tag = location.rsplit('/').next().unwrap_or("").trim();
+    if tag.is_empty() || !tag.starts_with('v') {
+        return Ok(None);
+    }
+
+    let latest_clean = tag.trim_start_matches('v').to_string();
+    if parse_semver_tuple(&latest_clean) > parse_semver_tuple(&current) {
+        let download_url = format!(
+            "https://github.com/VampVS/NyxTun/releases/download/{tag}/NyxTun_{latest_clean}_x64-setup.exe"
+        );
+        Ok(Some(UpdateInfo {
+            current_version: current,
+            latest_version: latest_clean,
+            release_url: format!("https://github.com/VampVS/NyxTun/releases/tag/{tag}"),
+            download_url,
+        }))
+    } else {
+        Ok(None)
     }
 }
 
@@ -677,8 +777,9 @@ async fn set_mode(
 }
 
 async fn connect_internal(app: &AppHandle, state: &Arc<AppState>) -> Result<ConnectionStatus, String> {
-    // Stop any previous instance cleanly
+    // Stop any previous or orphaned sing-box instance cleanly
     stop_core_sync(state);
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
 
     let (nodes, active_tag, active_id, mode, settings) = {
         let mut store = state.store.lock().unwrap();
@@ -961,6 +1062,9 @@ pub fn run() {
                 .and_then(|s| serde_json::from_str(&s).ok())
                 .unwrap_or_default();
 
+            // Clean up any orphaned sing-box process from a previous crash/kill
+            cleanup_orphaned_singbox();
+
             let auto_connect = loaded_store.settings.auto_connect
                 && !loaded_store.nodes.is_empty()
                 && (loaded_store.mode != ProxyMode::Tun || is_admin());
@@ -1073,6 +1177,7 @@ pub fn run() {
             delete_subscription,
             toggle_favorite,
             relaunch_as_admin,
+            check_for_updates,
             update_settings,
             list_running_apps,
             set_mode,
@@ -1085,7 +1190,7 @@ pub fn run() {
         .expect("error while building tauri application");
 
     app.run(|app_handle, event| {
-        if let RunEvent::Exit = event {
+        if let RunEvent::ExitRequested { .. } | RunEvent::Exit = event {
             let state = app_handle.state::<Arc<AppState>>();
             stop_core_sync(&state);
         }

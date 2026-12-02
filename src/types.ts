@@ -69,3 +69,10 @@ export interface DeepLinkPayload {
   value: string;
   name: string | null;
 }
+
+export interface UpdateInfo {
+  current_version: string;
+  latest_version: string;
+  release_url: string;
+  download_url: string;
+}

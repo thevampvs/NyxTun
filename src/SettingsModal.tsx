@@ -98,51 +98,51 @@ export function SettingsModal({ settings, mode, onClose, onSave }: SettingsModal
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-4">
-      <div className="flex h-[560px] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-800 bg-[#0b0e16] shadow-2xl">
+      <div className="flex h-[550px] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-zinc-800 bg-[#101014] shadow-2xl">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-800/80 px-5 py-3.5">
-          <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
-            <Settings className="h-4 w-4 text-cyan-400" />
-            Настройки NyxTun
+        <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-3.5">
+          <div className="flex items-center gap-2 text-[13px] font-semibold text-zinc-100">
+            <Settings className="h-4 w-4 text-zinc-400" />
+            Настройки
           </div>
           <button
             onClick={onClose}
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200 cursor-pointer"
+            className="rounded-md p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200 cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {/* Tabs */}
-        <div className="flex gap-1 border-b border-slate-800/80 bg-[#080b11] px-5 py-2">
+        <div className="flex gap-1 border-b border-zinc-800 bg-[#0b0b0e] px-5 py-2">
           <button
             onClick={() => setTab("apps")}
-            className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
+            className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12px] font-medium transition cursor-pointer ${
               tab === "apps"
-                ? "bg-cyan-500/15 text-cyan-300 border border-cyan-500/30"
-                : "text-slate-400 hover:text-slate-200"
+                ? "bg-zinc-800 text-zinc-100"
+                : "text-zinc-400 hover:text-zinc-200"
             }`}
           >
             <AppWindow className="h-3.5 w-3.5" />
-            Программы (Split Tunneling)
+            Программы
           </button>
           <button
             onClick={() => setTab("routing")}
-            className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
+            className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12px] font-medium transition cursor-pointer ${
               tab === "routing"
-                ? "bg-cyan-500/15 text-cyan-300 border border-cyan-500/30"
-                : "text-slate-400 hover:text-slate-200"
+                ? "bg-zinc-800 text-zinc-100"
+                : "text-zinc-400 hover:text-zinc-200"
             }`}
           >
             <Globe className="h-3.5 w-3.5" />
-            Маршрутизация и обход
+            Маршрутизация
           </button>
           <button
             onClick={() => setTab("network")}
-            className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
+            className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12px] font-medium transition cursor-pointer ${
               tab === "network"
-                ? "bg-cyan-500/15 text-cyan-300 border border-cyan-500/30"
-                : "text-slate-400 hover:text-slate-200"
+                ? "bg-zinc-800 text-zinc-100"
+                : "text-zinc-400 hover:text-zinc-200"
             }`}
           >
             <Sliders className="h-3.5 w-3.5" />
@@ -151,17 +151,17 @@ export function SettingsModal({ settings, mode, onClose, onSave }: SettingsModal
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
+        <div className="flex-1 overflow-y-auto p-5 space-y-4 text-[12px]">
           {tab === "apps" && (
             <>
               {mode !== "tun" && (
-                <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-[11px] text-amber-200">
-                  Раздельное туннелирование по приложениям работает в режиме <b>TUN</b>. В режиме System Proxy прокси используются только программами, которые поддерживают системный прокси Windows.
+                <div className="rounded-lg border border-amber-500/25 bg-amber-500/10 px-3.5 py-2.5 text-[11px] text-amber-200">
+                  Раздельное туннелирование по приложениям работает в режиме <b>TUN</b>.
                 </div>
               )}
 
               <div>
-                <label className="mb-2 block text-[11px] font-medium uppercase tracking-wider text-slate-400">
+                <label className="mb-2 block text-[11px] font-medium text-zinc-400">
                   Режим туннелирования программ
                 </label>
                 <div className="grid grid-cols-3 gap-2">
@@ -175,14 +175,14 @@ export function SettingsModal({ settings, mode, onClose, onSave }: SettingsModal
                     <button
                       key={opt.id}
                       onClick={() => setDraft((p) => ({ ...p, app_split_mode: opt.id }))}
-                      className={`rounded-xl border p-3 text-left transition cursor-pointer ${
+                      className={`rounded-lg border p-3 text-left transition cursor-pointer ${
                         draft.app_split_mode === opt.id
-                          ? "border-cyan-500/60 bg-cyan-500/10 text-cyan-200"
-                          : "border-slate-800 bg-slate-900/60 text-slate-400 hover:border-slate-700"
+                          ? "border-zinc-400 bg-zinc-800/80 text-zinc-100"
+                          : "border-zinc-800 bg-zinc-900/60 text-zinc-400 hover:border-zinc-700"
                       }`}
                     >
                       <div className="font-semibold">{opt.label}</div>
-                      <div className="mt-0.5 text-[10px] opacity-75">{opt.desc}</div>
+                      <div className="mt-0.5 text-[11px] text-zinc-500">{opt.desc}</div>
                     </button>
                   ))}
                 </div>
@@ -190,9 +190,8 @@ export function SettingsModal({ settings, mode, onClose, onSave }: SettingsModal
 
               {draft.app_split_mode !== "all" && (
                 <>
-                  {/* Selected apps chips */}
                   <div>
-                    <label className="mb-1.5 block text-[11px] font-medium text-slate-400">
+                    <label className="mb-1.5 block text-[11px] font-medium text-zinc-400">
                       Выбранные процессы ({draft.split_apps.length})
                     </label>
                     <div className="flex gap-2">
@@ -202,11 +201,11 @@ export function SettingsModal({ settings, mode, onClose, onSave }: SettingsModal
                         onChange={(e) => setNewAppInput(e.target.value)}
                         onKeyDown={(e) => e.key === "Enter" && handleAddManualApp()}
                         placeholder="Например: discord.exe, chrome.exe, telegram.exe"
-                        className="flex-1 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-200 placeholder:text-slate-600 focus:border-cyan-500/60 focus:outline-none"
+                        className="flex-1 rounded-md border border-zinc-800 bg-zinc-950 px-3 py-1.5 text-[12px] text-zinc-200 placeholder:text-zinc-600 focus:border-zinc-600 focus:outline-none"
                       />
                       <button
                         onClick={handleAddManualApp}
-                        className="flex items-center gap-1 rounded-lg bg-cyan-500/20 px-3 py-1.5 text-cyan-300 border border-cyan-500/30 hover:bg-cyan-500/30 cursor-pointer"
+                        className="flex items-center gap-1 rounded-md bg-zinc-100 px-3 py-1.5 text-[12px] font-medium text-zinc-950 hover:bg-white cursor-pointer"
                       >
                         <Plus className="h-3.5 w-3.5" />
                         Добавить
@@ -218,12 +217,12 @@ export function SettingsModal({ settings, mode, onClose, onSave }: SettingsModal
                         {draft.split_apps.map((app) => (
                           <span
                             key={app}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 text-[11px] text-cyan-200"
+                            className="inline-flex items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-800 px-2.5 py-1 font-mono text-[11px] text-zinc-200"
                           >
                             {app}
                             <button
                               onClick={() => toggleApp(app)}
-                              className="text-cyan-400 hover:text-white cursor-pointer"
+                              className="text-zinc-400 hover:text-white cursor-pointer"
                             >
                               <X className="h-3 w-3" />
                             </button>
@@ -233,19 +232,18 @@ export function SettingsModal({ settings, mode, onClose, onSave }: SettingsModal
                     )}
                   </div>
 
-                  {/* Running apps picker */}
-                  <div className="rounded-xl border border-slate-800 bg-slate-900/40 p-3">
+                  <div className="rounded-lg border border-zinc-800 bg-zinc-900/40 p-3">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium text-slate-300">
-                        Выбрать из запущенных процессов Windows
+                      <span className="font-medium text-zinc-300">
+                        Запущенные процессы Windows
                       </span>
                       <button
                         onClick={handleLoadRunningApps}
                         disabled={loadingApps}
-                        className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] text-slate-200 hover:bg-slate-700 cursor-pointer"
+                        className="flex items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-[11px] text-zinc-200 hover:bg-zinc-700 cursor-pointer"
                       >
                         <RefreshCw className={`h-3 w-3 ${loadingApps ? "animate-spin" : ""}`} />
-                        {runningApps.length > 0 ? "Обновить список" : "Показать запущенные"}
+                        {runningApps.length > 0 ? "Обновить" : "Показать запущенные"}
                       </button>
                     </div>
 
@@ -256,7 +254,7 @@ export function SettingsModal({ settings, mode, onClose, onSave }: SettingsModal
                           value={appSearch}
                           onChange={(e) => setAppSearch(e.target.value)}
                           placeholder="Фильтр процессов..."
-                          className="mt-2.5 w-full rounded-lg border border-slate-800 bg-slate-950/70 px-2.5 py-1.5 text-xs text-slate-200 placeholder:text-slate-600 focus:border-cyan-500/60 focus:outline-none"
+                          className="mt-2.5 w-full rounded-md border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-[12px] text-zinc-200 placeholder:text-zinc-600 focus:border-zinc-600 focus:outline-none"
                         />
                         <div className="mt-2 grid max-h-40 grid-cols-2 gap-1.5 overflow-y-auto pr-1">
                           {filteredRunning.map((exe) => {
@@ -267,14 +265,14 @@ export function SettingsModal({ settings, mode, onClose, onSave }: SettingsModal
                               <button
                                 key={exe}
                                 onClick={() => toggleApp(exe)}
-                                className={`flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-left text-[11px] transition cursor-pointer ${
+                                className={`flex items-center justify-between rounded-md border px-2.5 py-1.5 text-left font-mono text-[11px] transition cursor-pointer ${
                                   checked
-                                    ? "border-cyan-500/50 bg-cyan-500/15 text-cyan-200"
-                                    : "border-slate-800/80 bg-slate-900/70 text-slate-400 hover:text-slate-200"
+                                    ? "border-zinc-500 bg-zinc-800 text-zinc-100"
+                                    : "border-zinc-800/80 bg-zinc-900/70 text-zinc-400 hover:text-zinc-200"
                                 }`}
                               >
                                 <span className="truncate">{exe}</span>
-                                {checked && <Check className="h-3 w-3 shrink-0 text-cyan-400" />}
+                                {checked && <Check className="h-3 w-3 shrink-0 text-emerald-400" />}
                               </button>
                             );
                           })}
@@ -288,11 +286,11 @@ export function SettingsModal({ settings, mode, onClose, onSave }: SettingsModal
           )}
 
           {tab === "routing" && (
-            <div className="space-y-4">
-              <label className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/50 p-3.5 cursor-pointer">
+            <div className="space-y-3">
+              <label className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-900/50 p-3.5 cursor-pointer">
                 <div>
-                  <div className="font-medium text-slate-200">Обход локальной сети (LAN)</div>
-                  <div className="text-[11px] text-slate-500">
+                  <div className="font-medium text-zinc-200">Обход локальной сети (LAN)</div>
+                  <div className="text-[11px] text-zinc-500">
                     Локальные IP (192.168.x.x, 10.x.x.x, 127.0.0.1) идут напрямую
                   </div>
                 </div>
@@ -300,14 +298,14 @@ export function SettingsModal({ settings, mode, onClose, onSave }: SettingsModal
                   type="checkbox"
                   checked={draft.bypass_lan}
                   onChange={(e) => setDraft((p) => ({ ...p, bypass_lan: e.target.checked }))}
-                  className="h-4 w-4 accent-cyan-500"
+                  className="h-4 w-4 accent-zinc-100"
                 />
               </label>
 
-              <label className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/50 p-3.5 cursor-pointer">
+              <label className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-900/50 p-3.5 cursor-pointer">
                 <div>
-                  <div className="font-medium text-slate-200">Обход российских доменов (.ru, .su, .рф)</div>
-                  <div className="text-[11px] text-slate-500">
+                  <div className="font-medium text-zinc-200">Обход российских доменов (.ru, .su, .рф)</div>
+                  <div className="text-[11px] text-zinc-500">
                     Открывать российские сайты напрямую без VPN
                   </div>
                 </div>
@@ -315,12 +313,12 @@ export function SettingsModal({ settings, mode, onClose, onSave }: SettingsModal
                   type="checkbox"
                   checked={draft.bypass_ru}
                   onChange={(e) => setDraft((p) => ({ ...p, bypass_ru: e.target.checked }))}
-                  className="h-4 w-4 accent-cyan-500"
+                  className="h-4 w-4 accent-zinc-100"
                 />
               </label>
 
               <div>
-                <label className="mb-1.5 block text-[11px] font-medium text-slate-400">
+                <label className="mb-1.5 block text-[11px] font-medium text-zinc-400">
                   Домены напрямую (через запятую)
                 </label>
                 <textarea
@@ -328,12 +326,12 @@ export function SettingsModal({ settings, mode, onClose, onSave }: SettingsModal
                   value={directText}
                   onChange={(e) => setDirectText(e.target.value)}
                   placeholder="vk.com, yandex.ru, store.steampowered.com"
-                  className="w-full rounded-xl border border-slate-800 bg-slate-900/70 p-2.5 text-xs text-slate-200 placeholder:text-slate-600 focus:border-cyan-500/60 focus:outline-none"
+                  className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-2.5 font-mono text-[11px] text-zinc-200 placeholder:text-zinc-600 focus:border-zinc-600 focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="mb-1.5 block text-[11px] font-medium text-slate-400">
+                <label className="mb-1.5 block text-[11px] font-medium text-zinc-400">
                   Домены принудительно через VPN (через запятую)
                 </label>
                 <textarea
@@ -341,17 +339,17 @@ export function SettingsModal({ settings, mode, onClose, onSave }: SettingsModal
                   value={proxyText}
                   onChange={(e) => setProxyText(e.target.value)}
                   placeholder="discord.com, youtube.com, openai.com"
-                  className="w-full rounded-xl border border-slate-800 bg-slate-900/70 p-2.5 text-xs text-slate-200 placeholder:text-slate-600 focus:border-cyan-500/60 focus:outline-none"
+                  className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-2.5 font-mono text-[11px] text-zinc-200 placeholder:text-zinc-600 focus:border-zinc-600 focus:outline-none"
                 />
               </div>
             </div>
           )}
 
           {tab === "network" && (
-            <div className="space-y-4">
+            <div className="space-y-3.5">
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="mb-1.5 block text-[11px] font-medium text-slate-400">
+                  <label className="mb-1.5 block text-[11px] font-medium text-zinc-400">
                     Удалённый DoH DNS-сервер
                   </label>
                   <select
@@ -361,7 +359,7 @@ export function SettingsModal({ settings, mode, onClose, onSave }: SettingsModal
                         setDraft((p) => ({ ...p, remote_dns: e.target.value }));
                       }
                     }}
-                    className="w-full rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 text-xs text-slate-200 focus:border-cyan-500/60 focus:outline-none"
+                    className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-3 py-2 text-[12px] text-zinc-200 focus:border-zinc-600 focus:outline-none"
                   >
                     <option value="1.1.1.1">Cloudflare (1.1.1.1)</option>
                     <option value="8.8.8.8">Google (8.8.8.8)</option>
@@ -370,13 +368,13 @@ export function SettingsModal({ settings, mode, onClose, onSave }: SettingsModal
                 </div>
 
                 <div>
-                  <label className="mb-1.5 block text-[11px] font-medium text-slate-400">
+                  <label className="mb-1.5 block text-[11px] font-medium text-zinc-400">
                     Стратегия DNS
                   </label>
                   <select
                     value={draft.dns_strategy}
                     onChange={(e) => setDraft((p) => ({ ...p, dns_strategy: e.target.value }))}
-                    className="w-full rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 text-xs text-slate-200 focus:border-cyan-500/60 focus:outline-none"
+                    className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-3 py-2 text-[12px] text-zinc-200 focus:border-zinc-600 focus:outline-none"
                   >
                     <option value="prefer_ipv4">Prefer IPv4</option>
                     <option value="ipv4_only">IPv4 Only</option>
@@ -388,13 +386,13 @@ export function SettingsModal({ settings, mode, onClose, onSave }: SettingsModal
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="mb-1.5 block text-[11px] font-medium text-slate-400">
+                  <label className="mb-1.5 block text-[11px] font-medium text-zinc-400">
                     Стек TUN-интерфейса
                   </label>
                   <select
                     value={draft.tun_stack}
                     onChange={(e) => setDraft((p) => ({ ...p, tun_stack: e.target.value }))}
-                    className="w-full rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 text-xs text-slate-200 focus:border-cyan-500/60 focus:outline-none"
+                    className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-3 py-2 text-[12px] text-zinc-200 focus:border-zinc-600 focus:outline-none"
                   >
                     <option value="system">System (быстрый)</option>
                     <option value="gvisor">gVisor (совместимость)</option>
@@ -403,7 +401,7 @@ export function SettingsModal({ settings, mode, onClose, onSave }: SettingsModal
                 </div>
 
                 <div>
-                  <label className="mb-1.5 block text-[11px] font-medium text-slate-400">
+                  <label className="mb-1.5 block text-[11px] font-medium text-zinc-400">
                     Локальный порт прокси (Mixed)
                   </label>
                   <input
@@ -417,17 +415,17 @@ export function SettingsModal({ settings, mode, onClose, onSave }: SettingsModal
                         mixed_port: Math.max(1024, Math.min(65535, Number(e.target.value) || 10808)),
                       }))
                     }
-                    className="w-full rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 text-xs text-slate-200 focus:border-cyan-500/60 focus:outline-none"
+                    className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-[12px] text-zinc-200 focus:border-zinc-600 focus:outline-none"
                   />
                 </div>
               </div>
 
-              <label className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/50 p-3.5 cursor-pointer">
+              <label className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-900/50 p-3.5 cursor-pointer">
                 <div className="flex items-center gap-2.5">
-                  <Shield className="h-4 w-4 text-cyan-400" />
+                  <Shield className="h-4 w-4 text-zinc-400" />
                   <div>
-                    <div className="font-medium text-slate-200">Strict Route (Kill Switch в TUN)</div>
-                    <div className="text-[11px] text-slate-500">
+                    <div className="font-medium text-zinc-200">Strict Route (Kill Switch в TUN)</div>
+                    <div className="text-[11px] text-zinc-500">
                       Блокирует утечки трафика мимо туннеля в режиме TUN
                     </div>
                   </div>
@@ -436,14 +434,14 @@ export function SettingsModal({ settings, mode, onClose, onSave }: SettingsModal
                   type="checkbox"
                   checked={draft.strict_route}
                   onChange={(e) => setDraft((p) => ({ ...p, strict_route: e.target.checked }))}
-                  className="h-4 w-4 accent-cyan-500"
+                  className="h-4 w-4 accent-zinc-100"
                 />
               </label>
 
-              <label className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/50 p-3.5 cursor-pointer">
+              <label className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-900/50 p-3.5 cursor-pointer">
                 <div>
-                  <div className="font-medium text-slate-200">Автоподключение при запуске</div>
-                  <div className="text-[11px] text-slate-500">
+                  <div className="font-medium text-zinc-200">Автоподключение при запуске</div>
+                  <div className="text-[11px] text-zinc-500">
                     Автоматически подключаться к последнему серверу при старте NyxTun
                   </div>
                 </div>
@@ -451,7 +449,7 @@ export function SettingsModal({ settings, mode, onClose, onSave }: SettingsModal
                   type="checkbox"
                   checked={draft.auto_connect}
                   onChange={(e) => setDraft((p) => ({ ...p, auto_connect: e.target.checked }))}
-                  className="h-4 w-4 accent-cyan-500"
+                  className="h-4 w-4 accent-zinc-100"
                 />
               </label>
             </div>
@@ -459,17 +457,17 @@ export function SettingsModal({ settings, mode, onClose, onSave }: SettingsModal
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-end gap-2 border-t border-slate-800/80 bg-[#080b11] px-5 py-3">
+        <div className="flex items-center justify-end gap-2 border-t border-zinc-800 bg-[#0b0b0e] px-5 py-3">
           <button
             onClick={onClose}
-            className="rounded-xl border border-slate-700 bg-slate-900 px-4 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800 cursor-pointer"
+            className="rounded-md border border-zinc-700 bg-zinc-900 px-3.5 py-1.5 text-[12px] font-medium text-zinc-300 hover:bg-zinc-800 cursor-pointer"
           >
             Отмена
           </button>
           <button
             onClick={handleSave}
             disabled={saving}
-            className="flex items-center gap-1.5 rounded-xl bg-cyan-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50 cursor-pointer"
+            className="flex items-center gap-1.5 rounded-md bg-zinc-100 px-4 py-1.5 text-[12px] font-semibold text-zinc-950 hover:bg-white disabled:opacity-50 cursor-pointer"
           >
             {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
             Сохранить
