@@ -348,20 +348,20 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
             <>
               {mode !== "tun" && (
                 <div className="rounded-lg border border-amber-500/25 bg-amber-500/10 px-3.5 py-2.5 text-[11px] text-amber-200">
-                  Раздельное туннелирование по приложениям работает в режиме <b>TUN</b>.
+                  {t(lang, "tunOnlyNotice")}
                 </div>
               )}
 
               <div>
                 <label className="mb-2 block text-[11px] font-medium text-zinc-400">
-                  Режим туннелирования программ
+                  {t(lang, "appSplitModeLabel")}
                 </label>
                 <div className="grid grid-cols-3 gap-2">
                   {(
                     [
-                      { id: "all", label: "Все программы", desc: "Весь трафик через VPN" },
-                      { id: "include", label: "Только выбранные", desc: "VPN только для списка" },
-                      { id: "exclude", label: "Кроме выбранных", desc: "Список идёт напрямую" },
+                      { id: "all", label: t(lang, "splitAll"), desc: t(lang, "splitAllDesc") },
+                      { id: "include", label: t(lang, "splitInclude"), desc: t(lang, "splitIncludeDesc") },
+                      { id: "exclude", label: t(lang, "splitExclude"), desc: t(lang, "splitExcludeDesc") },
                     ] as { id: AppSplitMode; label: string; desc: string }[]
                   ).map((opt) => (
                     <button
@@ -384,7 +384,7 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
                 <>
                   <div>
                     <label className="mb-1.5 block text-[11px] font-medium text-zinc-400">
-                      Выбранные процессы ({draft.split_apps.length})
+                      {t(lang, "selectedProcesses")} ({draft.split_apps.length})
                     </label>
                     <div className="flex gap-2">
                       <input
@@ -392,7 +392,7 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
                         value={newAppInput}
                         onChange={(e) => setNewAppInput(e.target.value)}
                         onKeyDown={(e) => e.key === "Enter" && handleAddManualApp()}
-                        placeholder="Например: discord.exe, chrome.exe, telegram.exe"
+                        placeholder={t(lang, "processPlaceholder")}
                         className="flex-1 rounded-md border border-zinc-800 bg-zinc-950 px-3 py-1.5 text-[12px] text-zinc-200 placeholder:text-zinc-600 focus:border-zinc-600 focus:outline-none"
                       />
                       <button
@@ -400,7 +400,7 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
                         className="flex items-center gap-1 rounded-md bg-zinc-100 px-3 py-1.5 text-[12px] font-medium text-zinc-950 hover:bg-white cursor-pointer"
                       >
                         <Plus className="h-3.5 w-3.5" />
-                        Добавить
+                        {t(lang, "add")}
                       </button>
                     </div>
 
@@ -427,7 +427,7 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
                   <div className="rounded-lg border border-zinc-800 bg-zinc-900/40 p-3">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-medium text-zinc-300">
-                        Запущенные процессы Windows
+                        {t(lang, "runningProcesses")}
                       </span>
                       <button
                         onClick={handleLoadRunningApps}
@@ -435,7 +435,7 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
                         className="flex items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-[11px] text-zinc-200 hover:bg-zinc-700 cursor-pointer"
                       >
                         <RefreshCw className={`h-3 w-3 ${loadingApps ? "animate-spin" : ""}`} />
-                        {runningApps.length > 0 ? "Обновить" : "Показать запущенные"}
+                        {runningApps.length > 0 ? t(lang, "refresh") : t(lang, "showRunning")}
                       </button>
                     </div>
 
@@ -445,7 +445,7 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
                           type="text"
                           value={appSearch}
                           onChange={(e) => setAppSearch(e.target.value)}
-                          placeholder="Фильтр процессов..."
+                          placeholder={t(lang, "processFilter")}
                           className="mt-2.5 w-full rounded-md border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-[12px] text-zinc-200 placeholder:text-zinc-600 focus:border-zinc-600 focus:outline-none"
                         />
                         <div className="mt-2 grid max-h-40 grid-cols-2 gap-1.5 overflow-y-auto pr-1">
@@ -481,9 +481,9 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
             <div className="space-y-3">
               <label className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-900/50 p-3.5 cursor-pointer">
                 <div>
-                  <div className="font-medium text-zinc-200">Обход локальной сети (LAN)</div>
+                  <div className="font-medium text-zinc-200">{t(lang, "bypassLan")}</div>
                   <div className="text-[11px] text-zinc-500">
-                    Локальные IP (192.168.x.x, 10.x.x.x, 127.0.0.1) идут напрямую
+                    {t(lang, "bypassLanDesc")}
                   </div>
                 </div>
                 <input
@@ -496,9 +496,9 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
 
               <label className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-900/50 p-3.5 cursor-pointer">
                 <div>
-                  <div className="font-medium text-zinc-200">Обход российских доменов (.ru, .su, .рф)</div>
+                  <div className="font-medium text-zinc-200">{t(lang, "bypassRu")}</div>
                   <div className="text-[11px] text-zinc-500">
-                    Открывать российские сайты напрямую без VPN
+                    {t(lang, "bypassRuDesc")}
                   </div>
                 </div>
                 <input
@@ -511,9 +511,9 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
 
               <label className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-900/50 p-3.5 cursor-pointer">
                 <div>
-                  <div className="font-medium text-zinc-200">Блокировка рекламы и трекеров (AdBlock)</div>
+                  <div className="font-medium text-zinc-200">{t(lang, "adblock")}</div>
                   <div className="text-[11px] text-zinc-500">
-                    Блокировать рекламные сети и телеметрию на уровне ядра sing-box
+                    {t(lang, "adblockDesc")}
                   </div>
                 </div>
                 <input
@@ -526,7 +526,7 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
 
               <div>
                 <label className="mb-1.5 block text-[11px] font-medium text-zinc-400">
-                  Домены напрямую (через запятую)
+                  {t(lang, "directDomains")}
                 </label>
                 <textarea
                   rows={2}
@@ -539,7 +539,7 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
 
               <div>
                 <label className="mb-1.5 block text-[11px] font-medium text-zinc-400">
-                  Домены принудительно через VPN (через запятую)
+                  {t(lang, "proxyDomains")}
                 </label>
                 <textarea
                   rows={2}
@@ -557,7 +557,7 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="mb-1.5 block text-[11px] font-medium text-zinc-400">
-                    Удалённый DoH DNS-сервер
+                    {t(lang, "remoteDns")}
                   </label>
                   <select
                     value={["1.1.1.1", "8.8.8.8", "9.9.9.9"].includes(draft.remote_dns) ? draft.remote_dns : "custom"}
@@ -576,7 +576,7 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
 
                 <div>
                   <label className="mb-1.5 block text-[11px] font-medium text-zinc-400">
-                    Стратегия DNS
+                    {t(lang, "dnsStrategy")}
                   </label>
                   <select
                     value={draft.dns_strategy}
@@ -594,22 +594,22 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="mb-1.5 block text-[11px] font-medium text-zinc-400">
-                    Стек TUN-интерфейса
+                    {t(lang, "tunStack")}
                   </label>
                   <select
                     value={draft.tun_stack}
                     onChange={(e) => setDraft((p) => ({ ...p, tun_stack: e.target.value }))}
                     className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-3 py-2 text-[12px] text-zinc-200 focus:border-zinc-600 focus:outline-none"
                   >
-                    <option value="system">System (быстрый)</option>
-                    <option value="gvisor">gVisor (совместимость)</option>
-                    <option value="mixed">Mixed (System + gVisor)</option>
+                    <option value="system">System</option>
+                    <option value="gvisor">gVisor</option>
+                    <option value="mixed">Mixed</option>
                   </select>
                 </div>
 
                 <div>
                   <label className="mb-1.5 block text-[11px] font-medium text-zinc-400">
-                    Локальный порт прокси (Mixed)
+                    {t(lang, "mixedPort")}
                   </label>
                   <input
                     type="number"
@@ -631,9 +631,9 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
                 <div className="flex items-center gap-2.5">
                   <Shield className="h-4 w-4 text-zinc-400" />
                   <div>
-                    <div className="font-medium text-zinc-200">Strict Route (Kill Switch в TUN)</div>
+                    <div className="font-medium text-zinc-200">{t(lang, "strictRoute")}</div>
                     <div className="text-[11px] text-zinc-500">
-                      Блокирует утечки трафика мимо туннеля в режиме TUN
+                      {t(lang, "strictRouteDesc")}
                     </div>
                   </div>
                 </div>
@@ -647,9 +647,9 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
 
               <label className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-900/50 p-3.5 cursor-pointer">
                 <div>
-                  <div className="font-medium text-zinc-200">Автоподключение при запуске</div>
+                  <div className="font-medium text-zinc-200">{t(lang, "autoConnect")}</div>
                   <div className="text-[11px] text-zinc-500">
-                    Автоматически подключаться к последнему серверу при старте NyxTun
+                    {t(lang, "autoConnectDesc")}
                   </div>
                 </div>
                 <input
@@ -662,9 +662,9 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
 
               <label className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-900/50 p-3.5 cursor-pointer">
                 <div>
-                  <div className="font-medium text-zinc-200">Запускать вместе с Windows</div>
+                  <div className="font-medium text-zinc-200">{t(lang, "autostart")}</div>
                   <div className="text-[11px] text-zinc-500">
-                    Добавляет NyxTun в автозагрузку Windows (сразу в трей)
+                    {t(lang, "autostartDesc")}
                   </div>
                 </div>
                 <input
@@ -677,9 +677,9 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
 
               <label className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-900/50 p-3.5 cursor-pointer">
                 <div>
-                  <div className="font-medium text-zinc-200">Сворачивать в трей при запуске</div>
+                  <div className="font-medium text-zinc-200">{t(lang, "startMinimized")}</div>
                   <div className="text-[11px] text-zinc-500">
-                    Запускать приложение скрытым в системном трее
+                    {t(lang, "startMinimizedDesc")}
                   </div>
                 </div>
                 <input
@@ -697,7 +697,7 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
               {/* Presets */}
               <div>
                 <label className="mb-2 block text-[11px] font-medium text-zinc-400">
-                  Готовые пресеты
+                  {t(lang, "presets")}
                 </label>
                 <div className="grid grid-cols-4 gap-2">
                   {THEME_PRESETS.map((p) => (
@@ -723,7 +723,7 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
               {/* Colors */}
               <div className="grid grid-cols-3 gap-3">
                 <label className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-900/50 px-3 py-2 cursor-pointer">
-                  <span className="text-[11px] text-zinc-300">Акцент</span>
+                  <span className="text-[11px] text-zinc-300">{t(lang, "accentColor")}</span>
                   <input
                     type="color"
                     value={draft.theme.accent}
@@ -732,7 +732,7 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
                   />
                 </label>
                 <label className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-900/50 px-3 py-2 cursor-pointer">
-                  <span className="text-[11px] text-zinc-300">Фон</span>
+                  <span className="text-[11px] text-zinc-300">{t(lang, "bgColor")}</span>
                   <input
                     type="color"
                     value={draft.theme.bg_color}
@@ -741,7 +741,7 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
                   />
                 </label>
                 <label className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-900/50 px-3 py-2 cursor-pointer">
-                  <span className="text-[11px] text-zinc-300">Панели</span>
+                  <span className="text-[11px] text-zinc-300">{t(lang, "panelColor")}</span>
                   <input
                     type="color"
                     value={draft.theme.surface_color}
@@ -756,11 +756,11 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2 font-medium text-zinc-200">
                     <ImageIcon className="h-3.5 w-3.5 text-zinc-400" />
-                    Фоновая картинка (ПК или URL)
+                    {t(lang, "bgImageLabel")}
                   </div>
                   <div className="flex items-center gap-1.5">
                     <label className="rounded-md border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-[11px] text-zinc-200 hover:bg-zinc-700 cursor-pointer">
-                      Выбрать с ПК
+                      {t(lang, "pickFromPc")}
                       <input
                         type="file"
                         accept="image/*"
@@ -773,7 +773,7 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
                         onClick={() => updateTheme({ bg_image: "" })}
                         className="rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 text-[11px] text-rose-300 hover:bg-zinc-800 cursor-pointer"
                       >
-                        Убрать
+                        {t(lang, "removeBg")}
                       </button>
                     )}
                   </div>
@@ -781,16 +781,16 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
 
                 <input
                   type="text"
-                  value={draft.theme.bg_image.startsWith("data:") ? "[Локальное изображение]" : draft.theme.bg_image}
+                  value={draft.theme.bg_image.startsWith("data:") ? "[Local image]" : draft.theme.bg_image}
                   onChange={(e) => updateTheme({ bg_image: e.target.value })}
-                  placeholder="https://i.imgur.com/... (прямая ссылка на картинку)"
+                  placeholder={t(lang, "bgUrlPlaceholder")}
                   className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 font-mono text-[11px] text-zinc-200 placeholder:text-zinc-600 focus:border-zinc-600 focus:outline-none"
                 />
 
                 <div className="grid grid-cols-3 gap-3 pt-1">
                   <div>
                     <div className="mb-1 flex justify-between text-[10px] text-zinc-400">
-                      <span>Размытие</span>
+                      <span>{t(lang, "blur")}</span>
                       <span>{draft.theme.bg_blur}px</span>
                     </div>
                     <input
@@ -804,7 +804,7 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
                   </div>
                   <div>
                     <div className="mb-1 flex justify-between text-[10px] text-zinc-400">
-                      <span>Затемнение</span>
+                      <span>{t(lang, "dim")}</span>
                       <span>{draft.theme.bg_dim}%</span>
                     </div>
                     <input
@@ -818,7 +818,7 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
                   </div>
                   <div>
                     <div className="mb-1 flex justify-between text-[10px] text-zinc-400">
-                      <span>Плотность панелей</span>
+                      <span>{t(lang, "panelOpacity")}</span>
                       <span>{draft.theme.panel_opacity}%</span>
                     </div>
                     <input
@@ -835,25 +835,25 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
 
               {/* Share Theme Config */}
               <div className="rounded-lg border border-zinc-800 bg-zinc-900/40 p-3.5 space-y-2.5">
-                <div className="font-medium text-zinc-200">Поделиться темой (JSON-конфиг)</div>
+                <div className="font-medium text-zinc-200">{t(lang, "shareTheme")}</div>
                 <div className="flex flex-wrap gap-2">
                   <button
                     onClick={handleExportTheme}
                     className="flex items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-800 px-2.5 py-1.5 text-[11px] text-zinc-200 hover:bg-zinc-700 cursor-pointer"
                   >
                     <Download className="h-3.5 w-3.5" />
-                    Экспорт темы
+                    {t(lang, "exportTheme")}
                   </button>
                   <button
                     onClick={handleCopyTheme}
                     className="flex items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-800 px-2.5 py-1.5 text-[11px] text-zinc-200 hover:bg-zinc-700 cursor-pointer"
                   >
                     <Copy className="h-3.5 w-3.5" />
-                    Копировать JSON
+                    {t(lang, "copyJson")}
                   </button>
                   <label className="flex items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[11px] text-zinc-200 hover:bg-zinc-800 cursor-pointer">
                     <Upload className="h-3.5 w-3.5" />
-                    Импорт файла
+                    {t(lang, "importFile")}
                     <input
                       type="file"
                       accept=".json,application/json"
@@ -868,7 +868,7 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
                     type="text"
                     value={themePasteText}
                     onChange={(e) => setThemePasteText(e.target.value)}
-                    placeholder="Вставьте JSON темы сюда..."
+                    placeholder={t(lang, "pasteThemePlaceholder")}
                     className="flex-1 rounded-md border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 font-mono text-[11px] text-zinc-200 placeholder:text-zinc-600 focus:border-zinc-600 focus:outline-none"
                   />
                   <button
@@ -876,7 +876,7 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
                     disabled={!themePasteText.trim()}
                     className="rounded-md bg-zinc-100 px-3 py-1.5 text-[11px] font-semibold text-zinc-950 hover:bg-white disabled:opacity-40 cursor-pointer"
                   >
-                    Применить
+                    {t(lang, "apply")}
                   </button>
                 </div>
 
@@ -888,9 +888,9 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
           {tab === "backup" && (
             <div className="space-y-4">
               <div className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-4">
-                <div className="font-medium text-zinc-200">Резервная копия профиля</div>
+                <div className="font-medium text-zinc-200">{t(lang, "backupTitle")}</div>
                 <p className="mt-1 text-[11px] text-zinc-400">
-                  Экспорт сохраняет все ваши подписки, избранные серверы, режим работы и настройки маршрутизации в один JSON-файл для переноса на другой ПК.
+                  {t(lang, "backupDesc")}
                 </p>
                 <div className="mt-4 flex flex-wrap gap-2.5">
                   <button
@@ -898,12 +898,12 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
                     className="flex items-center gap-1.5 rounded-md bg-zinc-100 px-3.5 py-2 text-[12px] font-semibold text-zinc-950 hover:bg-white cursor-pointer"
                   >
                     <Download className="h-3.5 w-3.5" />
-                    Экспорт профиля (.json)
+                    {t(lang, "exportProfile")}
                   </button>
 
                   <label className="flex items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-[12px] font-medium text-zinc-200 hover:bg-zinc-800 cursor-pointer">
                     <Upload className="h-3.5 w-3.5" />
-                    Импорт профиля (.json)
+                    {t(lang, "importProfile")}
                     <input
                       type="file"
                       accept=".json,application/json"
