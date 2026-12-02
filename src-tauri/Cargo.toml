@@ -1,6 +1,6 @@
 [package]
 name = "nyxtun"
-version = "1.0.3"
+version = "0.1.4"
 description = "NyxTun - Fast, lightweight & private VPN client powered by sing-box"
 authors = ["NyxTun"]
 edition = "2021"

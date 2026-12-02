@@ -1,6 +1,17 @@
 export type ProxyMode = "system_proxy" | "tun";
 export type AppSplitMode = "all" | "include" | "exclude";
 
+export interface ThemeConfig {
+  name: string;
+  accent: string;
+  bg_color: string;
+  surface_color: string;
+  bg_image: string;
+  bg_blur: number;
+  bg_dim: number;
+  panel_opacity: number;
+}
+
 export interface AppSettings {
   mixed_port: number;
   remote_dns: string;
@@ -17,6 +28,7 @@ export interface AppSettings {
   split_apps: string[];
   direct_domains: string[];
   proxy_domains: string[];
+  theme: ThemeConfig;
 }
 
 export interface ServerNodeDto {

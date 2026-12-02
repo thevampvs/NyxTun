@@ -30,6 +30,34 @@ impl Default for AppSplitMode {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
+pub struct ThemeConfig {
+    pub name: String,
+    pub accent: String,
+    pub bg_color: String,
+    pub surface_color: String,
+    pub bg_image: String,
+    pub bg_blur: u8,
+    pub bg_dim: u8,
+    pub panel_opacity: u8,
+}
+
+impl Default for ThemeConfig {
+    fn default() -> Self {
+        Self {
+            name: "Obsidian".to_string(),
+            accent: "#10b981".to_string(),
+            bg_color: "#09090b".to_string(),
+            surface_color: "#101013".to_string(),
+            bg_image: String::new(),
+            bg_blur: 8,
+            bg_dim: 65,
+            panel_opacity: 88,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AppSettings {
     pub mixed_port: u16,
     pub remote_dns: String,
@@ -46,6 +74,7 @@ pub struct AppSettings {
     pub split_apps: Vec<String>,
     pub direct_domains: Vec<String>,
     pub proxy_domains: Vec<String>,
+    pub theme: ThemeConfig,
 }
 
 impl Default for AppSettings {
@@ -66,6 +95,7 @@ impl Default for AppSettings {
             split_apps: Vec::new(),
             direct_domains: Vec::new(),
             proxy_domains: Vec::new(),
+            theme: ThemeConfig::default(),
         }
     }
 }

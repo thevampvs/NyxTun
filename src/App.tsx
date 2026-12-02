@@ -106,6 +106,16 @@ export function App() {
     split_apps: [],
     direct_domains: [],
     proxy_domains: [],
+    theme: {
+      name: "Obsidian",
+      accent: "#10b981",
+      bg_color: "#09090b",
+      surface_color: "#101013",
+      bg_image: "",
+      bg_blur: 8,
+      bg_dim: 65,
+      panel_opacity: 88,
+    },
   });
 
   const [search, setSearch] = useState("");
@@ -373,10 +383,46 @@ export function App() {
     overscan: 12,
   });
 
+  const theme = settings.theme;
+  const hasBgImage = Boolean(theme?.bg_image?.trim());
+  const surfaceAlpha = hasBgImage ? (theme?.panel_opacity ?? 88) / 100 : 1;
+
+  const hexToRgba = (hex: string, alpha: number) => {
+    const clean = hex.replace("#", "");
+    if (clean.length !== 6) return `rgba(16, 16, 19, ${alpha})`;
+    const r = parseInt(clean.slice(0, 2), 16);
+    const g = parseInt(clean.slice(2, 4), 16);
+    const b = parseInt(clean.slice(4, 6), 16);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  };
+
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-[#09090b] text-zinc-200">
+    <div
+      className="relative flex h-screen w-screen overflow-hidden text-zinc-200"
+      style={{ backgroundColor: theme?.bg_color || "#09090b" }}
+    >
+      {/* Custom Background Image Layer */}
+      {hasBgImage && (
+        <>
+          <div
+            className="pointer-events-none fixed inset-0 z-0 bg-cover bg-center scale-105"
+            style={{
+              backgroundImage: `url("${theme.bg_image}")`,
+              filter: `blur(${theme.bg_blur ?? 8}px)`,
+            }}
+          />
+          <div
+            className="pointer-events-none fixed inset-0 z-0"
+            style={{ backgroundColor: `rgba(0, 0, 0, ${(theme.bg_dim ?? 65) / 100})` }}
+          />
+        </>
+      )}
+
       {/* Left Sidebar */}
-      <aside className="flex w-76 shrink-0 flex-col border-r border-zinc-800/80 bg-[#101013]">
+      <aside
+        className="relative z-10 flex w-76 shrink-0 flex-col border-r border-zinc-800/80 backdrop-blur-md"
+        style={{ backgroundColor: hexToRgba(theme?.surface_color || "#101013", surfaceAlpha) }}
+      >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-zinc-800/70 px-4 py-3.5">
           <div className="flex items-center gap-2.5">
@@ -428,9 +474,18 @@ export function App() {
             <div
               className={`flex h-16 w-16 items-center justify-center rounded-full border transition ${
                 status.connected
-                  ? "border-emerald-500/50 bg-emerald-500/20 text-emerald-300"
+                  ? ""
                   : "border-zinc-700 bg-zinc-800 text-zinc-300 group-hover:border-zinc-500 group-hover:text-white"
               }`}
+              style={
+                status.connected
+                  ? {
+                      borderColor: theme?.accent || "#10b981",
+                      backgroundColor: hexToRgba(theme?.accent || "#10b981", 0.18),
+                      color: theme?.accent || "#10b981",
+                    }
+                  : undefined
+              }
             >
               {isConnecting ? (
                 <Loader2 className="h-7 w-7 animate-spin" />
@@ -639,7 +694,14 @@ export function App() {
       </aside>
 
       {/* Main Content */}
-      <main className="flex flex-1 flex-col overflow-hidden">
+      <main
+        className="relative z-10 flex flex-1 flex-col overflow-hidden"
+        style={
+          hasBgImage
+            ? { backgroundColor: hexToRgba(theme?.bg_color || "#09090b", Math.max(0.2, surfaceAlpha * 0.65)) }
+            : undefined
+        }
+      >
         {/* GitHub Update Banner */}
         {updateInfo && (
           <div className="flex items-center justify-between gap-3 border-b border-emerald-500/25 bg-emerald-500/10 px-5 py-2 text-[12px]">

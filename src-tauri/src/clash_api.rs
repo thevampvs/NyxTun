@@ -37,22 +37,36 @@ pub async fn switch_proxy(port: u16, secret: &str, tag: &str) -> Result<(), Stri
     Ok(())
 }
 
+fn encode_path_segment(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() * 2);
+    for b in s.as_bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*b as char);
+            }
+            _ => {
+                out.push_str(&format!("%{:02X}", b));
+            }
+        }
+    }
+    out
+}
+
 /// Batch ping through Clash API with a concurrency pool of at most 10 parallel requests.
 pub async fn ping_batch_clash(
     port: u16,
     secret: String,
     items: Vec<(String, String)>, // (node_id, tag)
 ) -> Result<Vec<PingResult>, String> {
-    let client = build_local_client(2800)?;
+    let client = build_local_client(4500)?;
     let results = stream::iter(items)
         .map(|(node_id, tag)| {
             let client = client.clone();
             let secret = secret.clone();
             async move {
-                let encoded_tag: String =
-                    url::form_urlencoded::byte_serialize(tag.as_bytes()).collect();
+                let encoded_tag = encode_path_segment(&tag);
                 let url = format!(
-                    "http://127.0.0.1:{port}/proxies/{encoded_tag}/delay?timeout=2000&url=https://gstatic.com"
+                    "http://127.0.0.1:{port}/proxies/{encoded_tag}/delay?timeout=3500&url=http://www.gstatic.com/generate_204"
                 );
                 let latency_ms = match client.get(&url).bearer_auth(&secret).send().await {
                     Ok(resp) if resp.status().is_success() => {

@@ -543,14 +543,27 @@ async fn update_settings(
     state: State<'_, Arc<AppState>>,
 ) -> Result<InitialStateDto, String> {
     let _ = set_windows_autostart(settings.autostart);
-    let was_connected = {
+    let need_restart = {
         let mut store = state.store.lock().unwrap();
+        let old = &store.settings;
+        let core_changed = old.mixed_port != settings.mixed_port
+            || old.remote_dns != settings.remote_dns
+            || old.dns_strategy != settings.dns_strategy
+            || old.tun_stack != settings.tun_stack
+            || old.strict_route != settings.strict_route
+            || old.bypass_lan != settings.bypass_lan
+            || old.bypass_ru != settings.bypass_ru
+            || old.adblock != settings.adblock
+            || old.app_split_mode != settings.app_split_mode
+            || old.split_apps != settings.split_apps
+            || old.direct_domains != settings.direct_domains
+            || old.proxy_domains != settings.proxy_domains;
         store.settings = settings;
         state.save_store(&store)?;
-        state.core.lock().unwrap().is_some()
+        core_changed && state.core.lock().unwrap().is_some()
     };
 
-    if was_connected {
+    if need_restart {
         disconnect_internal(&app, &state)?;
         connect_internal(&app, &state).await?;
     }

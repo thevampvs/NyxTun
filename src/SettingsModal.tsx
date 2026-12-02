@@ -3,10 +3,13 @@ import { invoke } from "@tauri-apps/api/core";
 import {
   AppWindow,
   Check,
+  Copy,
   Download,
   Globe,
   HardDriveDownload,
+  Image as ImageIcon,
   Loader2,
+  Palette,
   Plus,
   RefreshCw,
   Settings,
@@ -15,7 +18,50 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import type { AppSettings, AppSplitMode, InitialStateDto, ProxyMode } from "./types";
+import type { AppSettings, AppSplitMode, InitialStateDto, ProxyMode, ThemeConfig } from "./types";
+
+const THEME_PRESETS: ThemeConfig[] = [
+  {
+    name: "Obsidian",
+    accent: "#10b981",
+    bg_color: "#09090b",
+    surface_color: "#101013",
+    bg_image: "",
+    bg_blur: 8,
+    bg_dim: 65,
+    panel_opacity: 88,
+  },
+  {
+    name: "Cyber Cyan",
+    accent: "#22d3ee",
+    bg_color: "#060a10",
+    surface_color: "#0c121c",
+    bg_image: "",
+    bg_blur: 10,
+    bg_dim: 65,
+    panel_opacity: 85,
+  },
+  {
+    name: "Violet Night",
+    accent: "#a855f7",
+    bg_color: "#0b0812",
+    surface_color: "#130f1e",
+    bg_image: "",
+    bg_blur: 10,
+    bg_dim: 65,
+    panel_opacity: 85,
+  },
+  {
+    name: "Crimson",
+    accent: "#f43f5e",
+    bg_color: "#0e080a",
+    surface_color: "#170d11",
+    bg_image: "",
+    bg_blur: 8,
+    bg_dim: 65,
+    panel_opacity: 86,
+  },
+];
 
 interface SettingsModalProps {
   settings: AppSettings;
@@ -25,7 +71,7 @@ interface SettingsModalProps {
   onProfileImported: (data: InitialStateDto) => void;
 }
 
-type TabId = "apps" | "routing" | "network" | "backup";
+type TabId = "apps" | "routing" | "network" | "theme" | "backup";
 
 export function SettingsModal({ settings, mode, onClose, onSave, onProfileImported }: SettingsModalProps) {
   const [draft, setDraft] = useState<AppSettings>(() => ({
@@ -45,6 +91,70 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
   const [directText, setDirectText] = useState(settings.direct_domains.join(", "));
   const [proxyText, setProxyText] = useState(settings.proxy_domains.join(", "));
   const [backupMsg, setBackupMsg] = useState<string | null>(null);
+  const [themeMsg, setThemeMsg] = useState<string | null>(null);
+  const [themePasteText, setThemePasteText] = useState("");
+
+  const updateTheme = (patch: Partial<ThemeConfig>) => {
+    setDraft((prev) => ({ ...prev, theme: { ...prev.theme, ...patch } }));
+  };
+
+  const handlePickBgFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        updateTheme({ bg_image: reader.result });
+        setThemeMsg("Изображение загружено (нажмите Сохранить)");
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = "";
+  };
+
+  const handleExportTheme = () => {
+    const json = JSON.stringify(draft.theme, null, 2);
+    const blob = new Blob([json], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `nyxtun-theme-${(draft.theme.name || "custom").toLowerCase().replace(/\s+/g, "-")}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setThemeMsg("Файл темы сохранён");
+  };
+
+  const handleCopyTheme = async () => {
+    await navigator.clipboard.writeText(JSON.stringify(draft.theme, null, 2));
+    setThemeMsg("JSON темы скопирован в буфер обмена");
+  };
+
+  const applyThemeJson = (raw: string) => {
+    try {
+      const parsed = JSON.parse(raw) as Partial<ThemeConfig>;
+      updateTheme({
+        name: parsed.name ?? "Imported",
+        accent: parsed.accent ?? "#10b981",
+        bg_color: parsed.bg_color ?? "#09090b",
+        surface_color: parsed.surface_color ?? "#101013",
+        bg_image: parsed.bg_image ?? "",
+        bg_blur: typeof parsed.bg_blur === "number" ? parsed.bg_blur : 8,
+        bg_dim: typeof parsed.bg_dim === "number" ? parsed.bg_dim : 65,
+        panel_opacity: typeof parsed.panel_opacity === "number" ? parsed.panel_opacity : 88,
+      });
+      setThemeMsg("Тема применена (нажмите Сохранить)");
+      setThemePasteText("");
+    } catch {
+      setThemeMsg("Некорректный JSON темы");
+    }
+  };
+
+  const handleImportThemeFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    applyThemeJson(await file.text());
+    e.target.value = "";
+  };
 
   const handleExportProfile = async () => {
     setBackupMsg(null);
@@ -188,6 +298,17 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
           >
             <Sliders className="h-3.5 w-3.5" />
             Сеть, DNS и TUN
+          </button>
+          <button
+            onClick={() => setTab("theme")}
+            className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12px] font-medium transition cursor-pointer ${
+              tab === "theme"
+                ? "bg-zinc-800 text-zinc-100"
+                : "text-zinc-400 hover:text-zinc-200"
+            }`}
+          >
+            <Palette className="h-3.5 w-3.5" />
+            Темы и фон
           </button>
           <button
             onClick={() => setTab("backup")}
@@ -549,6 +670,199 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
                   className="h-4 w-4 accent-zinc-100"
                 />
               </label>
+            </div>
+          )}
+
+          {tab === "theme" && (
+            <div className="space-y-4">
+              {/* Presets */}
+              <div>
+                <label className="mb-2 block text-[11px] font-medium text-zinc-400">
+                  Готовые пресеты
+                </label>
+                <div className="grid grid-cols-4 gap-2">
+                  {THEME_PRESETS.map((p) => (
+                    <button
+                      key={p.name}
+                      onClick={() => updateTheme({ ...p, bg_image: draft.theme.bg_image })}
+                      className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-[11px] font-medium transition cursor-pointer ${
+                        draft.theme.name === p.name
+                          ? "border-zinc-400 bg-zinc-800 text-zinc-100"
+                          : "border-zinc-800 bg-zinc-900/60 text-zinc-400 hover:border-zinc-700"
+                      }`}
+                    >
+                      <span
+                        className="h-3 w-3 shrink-0 rounded-full border border-white/20"
+                        style={{ backgroundColor: p.accent }}
+                      />
+                      <span className="truncate">{p.name}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Colors */}
+              <div className="grid grid-cols-3 gap-3">
+                <label className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-900/50 px-3 py-2 cursor-pointer">
+                  <span className="text-[11px] text-zinc-300">Акцент</span>
+                  <input
+                    type="color"
+                    value={draft.theme.accent}
+                    onChange={(e) => updateTheme({ accent: e.target.value, name: "Custom" })}
+                    className="h-6 w-8 cursor-pointer bg-transparent border-0"
+                  />
+                </label>
+                <label className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-900/50 px-3 py-2 cursor-pointer">
+                  <span className="text-[11px] text-zinc-300">Фон</span>
+                  <input
+                    type="color"
+                    value={draft.theme.bg_color}
+                    onChange={(e) => updateTheme({ bg_color: e.target.value, name: "Custom" })}
+                    className="h-6 w-8 cursor-pointer bg-transparent border-0"
+                  />
+                </label>
+                <label className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-900/50 px-3 py-2 cursor-pointer">
+                  <span className="text-[11px] text-zinc-300">Панели</span>
+                  <input
+                    type="color"
+                    value={draft.theme.surface_color}
+                    onChange={(e) => updateTheme({ surface_color: e.target.value, name: "Custom" })}
+                    className="h-6 w-8 cursor-pointer bg-transparent border-0"
+                  />
+                </label>
+              </div>
+
+              {/* Background Image (URL or PC) */}
+              <div className="rounded-lg border border-zinc-800 bg-zinc-900/40 p-3.5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2 font-medium text-zinc-200">
+                    <ImageIcon className="h-3.5 w-3.5 text-zinc-400" />
+                    Фоновая картинка (ПК или URL)
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <label className="rounded-md border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-[11px] text-zinc-200 hover:bg-zinc-700 cursor-pointer">
+                      Выбрать с ПК
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handlePickBgFile}
+                        className="hidden"
+                      />
+                    </label>
+                    {draft.theme.bg_image && (
+                      <button
+                        onClick={() => updateTheme({ bg_image: "" })}
+                        className="rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 text-[11px] text-rose-300 hover:bg-zinc-800 cursor-pointer"
+                      >
+                        Убрать
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <input
+                  type="text"
+                  value={draft.theme.bg_image.startsWith("data:") ? "[Локальное изображение]" : draft.theme.bg_image}
+                  onChange={(e) => updateTheme({ bg_image: e.target.value })}
+                  placeholder="https://i.imgur.com/... (прямая ссылка на картинку)"
+                  className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 font-mono text-[11px] text-zinc-200 placeholder:text-zinc-600 focus:border-zinc-600 focus:outline-none"
+                />
+
+                <div className="grid grid-cols-3 gap-3 pt-1">
+                  <div>
+                    <div className="mb-1 flex justify-between text-[10px] text-zinc-400">
+                      <span>Размытие</span>
+                      <span>{draft.theme.bg_blur}px</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={20}
+                      value={draft.theme.bg_blur}
+                      onChange={(e) => updateTheme({ bg_blur: Number(e.target.value) })}
+                      className="w-full accent-zinc-200"
+                    />
+                  </div>
+                  <div>
+                    <div className="mb-1 flex justify-between text-[10px] text-zinc-400">
+                      <span>Затемнение</span>
+                      <span>{draft.theme.bg_dim}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={90}
+                      value={draft.theme.bg_dim}
+                      onChange={(e) => updateTheme({ bg_dim: Number(e.target.value) })}
+                      className="w-full accent-zinc-200"
+                    />
+                  </div>
+                  <div>
+                    <div className="mb-1 flex justify-between text-[10px] text-zinc-400">
+                      <span>Плотность панелей</span>
+                      <span>{draft.theme.panel_opacity}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={35}
+                      max={100}
+                      value={draft.theme.panel_opacity}
+                      onChange={(e) => updateTheme({ panel_opacity: Number(e.target.value) })}
+                      className="w-full accent-zinc-200"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Share Theme Config */}
+              <div className="rounded-lg border border-zinc-800 bg-zinc-900/40 p-3.5 space-y-2.5">
+                <div className="font-medium text-zinc-200">Поделиться темой (JSON-конфиг)</div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    onClick={handleExportTheme}
+                    className="flex items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-800 px-2.5 py-1.5 text-[11px] text-zinc-200 hover:bg-zinc-700 cursor-pointer"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Экспорт темы
+                  </button>
+                  <button
+                    onClick={handleCopyTheme}
+                    className="flex items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-800 px-2.5 py-1.5 text-[11px] text-zinc-200 hover:bg-zinc-700 cursor-pointer"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                    Копировать JSON
+                  </button>
+                  <label className="flex items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[11px] text-zinc-200 hover:bg-zinc-800 cursor-pointer">
+                    <Upload className="h-3.5 w-3.5" />
+                    Импорт файла
+                    <input
+                      type="file"
+                      accept=".json,application/json"
+                      onChange={handleImportThemeFile}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={themePasteText}
+                    onChange={(e) => setThemePasteText(e.target.value)}
+                    placeholder="Вставьте JSON темы сюда..."
+                    className="flex-1 rounded-md border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 font-mono text-[11px] text-zinc-200 placeholder:text-zinc-600 focus:border-zinc-600 focus:outline-none"
+                  />
+                  <button
+                    onClick={() => applyThemeJson(themePasteText)}
+                    disabled={!themePasteText.trim()}
+                    className="rounded-md bg-zinc-100 px-3 py-1.5 text-[11px] font-semibold text-zinc-950 hover:bg-white disabled:opacity-40 cursor-pointer"
+                  >
+                    Применить
+                  </button>
+                </div>
+
+                {themeMsg && <div className="text-[11px] text-emerald-400">{themeMsg}</div>}
+              </div>
             </div>
           )}
 
