@@ -1,0 +1,163 @@
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ProxyMode {
+    SystemProxy,
+    Tun,
+}
+
+impl Default for ProxyMode {
+    fn default() -> Self {
+        Self::SystemProxy
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AppSplitMode {
+    All,
+    Include,
+    Exclude,
+}
+
+impl Default for AppSplitMode {
+    fn default() -> Self {
+        Self::All
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppSettings {
+    pub mixed_port: u16,
+    pub remote_dns: String,
+    pub dns_strategy: String,
+    pub tun_stack: String,
+    pub strict_route: bool,
+    pub bypass_lan: bool,
+    pub bypass_ru: bool,
+    pub auto_connect: bool,
+    pub app_split_mode: AppSplitMode,
+    pub split_apps: Vec<String>,
+    pub direct_domains: Vec<String>,
+    pub proxy_domains: Vec<String>,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            mixed_port: 10808,
+            remote_dns: "1.1.1.1".to_string(),
+            dns_strategy: "prefer_ipv4".to_string(),
+            tun_stack: "system".to_string(),
+            strict_route: true,
+            bypass_lan: true,
+            bypass_ru: false,
+            auto_connect: false,
+            app_split_mode: AppSplitMode::All,
+            split_apps: Vec::new(),
+            direct_domains: Vec::new(),
+            proxy_domains: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ServerNode {
+    pub id: String,
+    pub tag: String,
+    pub subscription_id: String,
+    pub name: String,
+    pub protocol: String,
+    pub address: String,
+    pub port: u16,
+    pub country: Option<String>,
+    pub latency_ms: Option<u32>,
+    /// Pre-built sing-box outbound JSON. Never logged.
+    pub outbound: Value,
+}
+
+/// Lightweight node DTO sent to frontend (omits sensitive outbound credentials/keys).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ServerNodeDto {
+    pub id: String,
+    pub tag: String,
+    pub subscription_id: String,
+    pub name: String,
+    pub protocol: String,
+    pub address: String,
+    pub port: u16,
+    pub country: Option<String>,
+    pub latency_ms: Option<u32>,
+    pub is_favorite: bool,
+}
+
+impl From<&ServerNode> for ServerNodeDto {
+    fn from(n: &ServerNode) -> Self {
+        Self {
+            id: n.id.clone(),
+            tag: n.tag.clone(),
+            subscription_id: n.subscription_id.clone(),
+            name: n.name.clone(),
+            protocol: n.protocol.clone(),
+            address: n.address.clone(),
+            port: n.port,
+            country: n.country.clone(),
+            latency_ms: n.latency_ms,
+            is_favorite: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SubscriptionInfo {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    pub upload_bytes: Option<u64>,
+    pub download_bytes: Option<u64>,
+    pub total_bytes: Option<u64>,
+    pub expire_timestamp: Option<u64>,
+    pub updated_at: u64,
+    pub node_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct PersistedStore {
+    pub subscriptions: Vec<SubscriptionInfo>,
+    pub nodes: Vec<ServerNode>,
+    pub active_node_id: Option<String>,
+    pub recent_node_ids: Vec<String>,
+    #[serde(default)]
+    pub favorite_node_ids: Vec<String>,
+    pub mode: ProxyMode,
+    #[serde(default)]
+    pub settings: AppSettings,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConnectionStatus {
+    pub connected: bool,
+    pub mode: ProxyMode,
+    pub is_admin: bool,
+    pub active_node_id: Option<String>,
+    pub active_node_name: Option<String>,
+    pub clash_port: Option<u16>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PingResult {
+    pub node_id: String,
+    pub tag: String,
+    pub latency_ms: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeepLinkPayload {
+    pub kind: String, // "url" | "key"
+    pub value: String,
+    pub name: Option<String>,
+}

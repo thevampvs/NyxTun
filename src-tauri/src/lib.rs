@@ -1,0 +1,1093 @@
+mod clash_api;
+mod config_gen;
+mod models;
+mod parser;
+mod sysproxy;
+
+use crate::models::{
+    AppSettings, ConnectionStatus, DeepLinkPayload, PersistedStore, PingResult, ProxyMode,
+    ServerNodeDto, SubscriptionInfo,
+};
+use rand::distributions::Alphanumeric;
+use rand::Rng;
+use std::net::TcpListener;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
+use tauri::menu::{Menu, MenuBuilder, MenuItem, SubmenuBuilder};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
+use tauri_plugin_deep_link::DeepLinkExt;
+use tauri_plugin_shell::process::{CommandChild, CommandEvent};
+use tauri_plugin_shell::ShellExt;
+
+struct RunningCore {
+    child: CommandChild,
+    clash_port: u16,
+    clash_secret: String,
+    mode: ProxyMode,
+}
+
+struct AppState {
+    store: Mutex<PersistedStore>,
+    core: Mutex<Option<RunningCore>>,
+    data_dir: PathBuf,
+}
+
+impl AppState {
+    fn store_path(&self) -> PathBuf {
+        self.data_dir.join("nyxtun_store.json")
+    }
+
+    fn config_path(&self) -> PathBuf {
+        self.data_dir.join("config.json")
+    }
+
+    fn save_store(&self, store: &PersistedStore) -> Result<(), String> {
+        std::fs::create_dir_all(&self.data_dir)
+            .map_err(|e| format!("Failed to create app data dir: {e}"))?;
+        let data = serde_json::to_string(store)
+            .map_err(|e| format!("Failed to serialize store: {e}"))?;
+        std::fs::write(self.store_path(), data)
+            .map_err(|e| format!("Failed to write store: {e}"))
+    }
+}
+
+fn now_unix() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+#[cfg(target_os = "windows")]
+#[link(name = "shell32")]
+extern "system" {
+    fn IsUserAnAdmin() -> i32;
+    fn ShellExecuteW(
+        hwnd: *mut std::ffi::c_void,
+        lpOperation: *const u16,
+        lpFile: *const u16,
+        lpParameters: *const u16,
+        lpDirectory: *const u16,
+        nShowCmd: i32,
+    ) -> isize;
+}
+
+fn is_admin() -> bool {
+    #[cfg(target_os = "windows")]
+    unsafe {
+        IsUserAnAdmin() != 0
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        true
+    }
+}
+
+fn strip_ansi(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            if chars.peek() == Some(&'[') {
+                chars.next();
+                for nc in chars.by_ref() {
+                    if nc.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn nodes_to_dtos(store: &PersistedStore) -> Vec<ServerNodeDto> {
+    store
+        .nodes
+        .iter()
+        .map(|n| {
+            let mut dto = ServerNodeDto::from(n);
+            dto.is_favorite = store.favorite_node_ids.iter().any(|id| id == &n.id);
+            dto
+        })
+        .collect()
+}
+
+fn find_free_port() -> Result<u16, String> {
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .map_err(|e| format!("Failed to bind local port: {e}"))?;
+    let port = listener
+        .local_addr()
+        .map_err(|e| format!("Failed to read local addr: {e}"))?
+        .port();
+    Ok(port)
+}
+
+fn find_preferred_or_free_port(preferred: u16) -> Result<u16, String> {
+    if TcpListener::bind(("127.0.0.1", preferred)).is_ok() {
+        Ok(preferred)
+    } else {
+        find_free_port()
+    }
+}
+
+fn generate_secret() -> String {
+    rand::thread_rng()
+        .sample_iter(&Alphanumeric)
+        .take(32)
+        .map(char::from)
+        .collect()
+}
+
+fn push_recent_node(store: &mut PersistedStore, node_id: &str) {
+    store.recent_node_ids.retain(|id| id != node_id);
+    store.recent_node_ids.insert(0, node_id.to_string());
+    store.recent_node_ids.truncate(5);
+}
+
+fn stop_core_sync(state: &AppState) {
+    let was_system_proxy = {
+        let mut core_guard = state.core.lock().unwrap();
+        if let Some(running) = core_guard.take() {
+            let mode = running.mode;
+            let _ = running.child.kill();
+            mode == ProxyMode::SystemProxy
+        } else {
+            false
+        }
+    };
+    if was_system_proxy {
+        let _ = sysproxy::set_system_proxy(false, "127.0.0.1", 10808);
+    }
+}
+
+fn build_tray_menu(app: &AppHandle, state: &AppState) -> tauri::Result<Menu<tauri::Wry>> {
+    let (connected, recent_items) = {
+        let core_guard = state.core.lock().unwrap();
+        let store_guard = state.store.lock().unwrap();
+        let is_conn = core_guard.is_some();
+        let recents: Vec<(String, String)> = store_guard
+            .recent_node_ids
+            .iter()
+            .filter_map(|rid| {
+                store_guard
+                    .nodes
+                    .iter()
+                    .find(|n| &n.id == rid)
+                    .map(|n| (n.id.clone(), n.name.clone()))
+            })
+            .collect();
+        (is_conn, recents)
+    };
+
+    let status_text = if connected {
+        "Status: Connected"
+    } else {
+        "Status: Disconnected"
+    };
+    let toggle_text = if connected { "Disconnect" } else { "Connect" };
+
+    let status_item = MenuItem::with_id(app, "tray_status", status_text, false, None::<&str>)?;
+    let toggle_item = MenuItem::with_id(app, "tray_toggle", toggle_text, true, None::<&str>)?;
+    let show_item = MenuItem::with_id(app, "tray_show", "Open NyxTun", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "tray_quit", "Quit", true, None::<&str>)?;
+
+    let mut builder = MenuBuilder::new(app)
+        .item(&status_item)
+        .item(&toggle_item)
+        .separator();
+
+    if !recent_items.is_empty() {
+        let mut sub = SubmenuBuilder::new(app, "Recent Servers");
+        for (id, name) in recent_items {
+            let item = MenuItem::with_id(app, format!("recent:{id}"), name, true, None::<&str>)?;
+            sub = sub.item(&item);
+        }
+        let submenu = sub.build()?;
+        builder = builder.item(&submenu).separator();
+    }
+
+    builder.item(&show_item).item(&quit_item).build()
+}
+
+fn refresh_tray(app: &AppHandle) {
+    if let Some(tray) = app.tray_by_id("main-tray") {
+        let state = app.state::<Arc<AppState>>();
+        if let Ok(menu) = build_tray_menu(app, &state) {
+            let _ = tray.set_menu(Some(menu));
+        }
+    }
+}
+
+fn show_main_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+}
+
+fn parse_deep_link_url(raw: &str) -> Option<DeepLinkPayload> {
+    let parsed = url::Url::parse(raw).ok()?;
+    if !parsed.scheme().eq_ignore_ascii_case("nyxtun") {
+        return None;
+    }
+    let mut url_param: Option<String> = None;
+    let mut key_param: Option<String> = None;
+    let mut name_param: Option<String> = None;
+
+    for (k, v) in parsed.query_pairs() {
+        match k.as_ref() {
+            "url" => url_param = Some(v.into_owned()),
+            "key" => key_param = Some(v.into_owned()),
+            "name" => name_param = Some(v.into_owned()),
+            _ => {}
+        }
+    }
+
+    if let Some(u) = url_param {
+        let decoded = if u.starts_with("http://") || u.starts_with("https://") {
+            u
+        } else {
+            parser::decode_base64_flexible(&u).unwrap_or(u)
+        };
+        return Some(DeepLinkPayload {
+            kind: "url".to_string(),
+            value: decoded,
+            name: name_param,
+        });
+    }
+
+    if let Some(k) = key_param {
+        let decoded = if k.contains("://") {
+            k
+        } else {
+            parser::decode_base64_flexible(&k).unwrap_or(k)
+        };
+        return Some(DeepLinkPayload {
+            kind: "key".to_string(),
+            value: decoded,
+            name: name_param,
+        });
+    }
+
+    None
+}
+
+fn handle_deep_links(app: &AppHandle, urls: Vec<String>) {
+    for raw in urls {
+        if let Some(payload) = parse_deep_link_url(&raw) {
+            show_main_window(app);
+            let _ = app.emit("deep-link-import", payload);
+        }
+    }
+}
+
+#[derive(serde::Serialize)]
+struct InitialStateDto {
+    subscriptions: Vec<SubscriptionInfo>,
+    nodes: Vec<ServerNodeDto>,
+    status: ConnectionStatus,
+    settings: AppSettings,
+}
+
+fn current_status_locked(store: &PersistedStore, core: &Option<RunningCore>, err: Option<String>) -> ConnectionStatus {
+    let active_node_name = store
+        .active_node_id
+        .as_ref()
+        .and_then(|id| store.nodes.iter().find(|n| &n.id == id))
+        .map(|n| n.name.clone());
+
+    ConnectionStatus {
+        connected: core.is_some(),
+        mode: store.mode,
+        is_admin: is_admin(),
+        active_node_id: store.active_node_id.clone(),
+        active_node_name,
+        clash_port: core.as_ref().map(|c| c.clash_port),
+        error: err,
+    }
+}
+
+#[tauri::command]
+fn get_initial_state(state: State<'_, Arc<AppState>>) -> InitialStateDto {
+    let store = state.store.lock().unwrap();
+    let core = state.core.lock().unwrap();
+    InitialStateDto {
+        subscriptions: store.subscriptions.clone(),
+        nodes: nodes_to_dtos(&store),
+        status: current_status_locked(&store, &core, None),
+        settings: store.settings.clone(),
+    }
+}
+
+#[tauri::command]
+async fn add_or_update_subscription(
+    url: String,
+    name: Option<String>,
+    state: State<'_, Arc<AppState>>,
+) -> Result<InitialStateDto, String> {
+    let clean_url = url.trim().to_string();
+    if !clean_url.starts_with("http://") && !clean_url.starts_with("https://") {
+        return Err("Subscription URL must start with http:// or https://".to_string());
+    }
+
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(std::time::Duration::from_secs(20))
+        .user_agent("NyxTun/0.1 (sing-box)")
+        .build()
+        .map_err(|e| format!("HTTP client error: {e}"))?;
+
+    let resp = client
+        .get(&clean_url)
+        .send()
+        .await
+        .map_err(|e| format!("Failed to fetch subscription: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("Subscription server returned HTTP {}", resp.status()));
+    }
+
+    let userinfo_hdr = resp
+        .headers()
+        .get("subscription-userinfo")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string());
+
+    let body = resp
+        .text()
+        .await
+        .map_err(|e| format!("Failed to read subscription body: {e}"))?;
+
+    let userinfo = userinfo_hdr
+        .as_deref()
+        .map(parser::parse_userinfo_header)
+        .unwrap_or_default();
+
+    let sub_id = {
+        let store = state.store.lock().unwrap();
+        store
+            .subscriptions
+            .iter()
+            .find(|s| s.url == clean_url)
+            .map(|s| s.id.clone())
+            .unwrap_or_else(|| format!("sub_{}", now_unix()))
+    };
+
+    let parsed_nodes = tokio::task::spawn_blocking({
+        let sub_id = sub_id.clone();
+        move || parser::parse_subscription_nodes(&body, &sub_id)
+    })
+    .await
+    .map_err(|e| format!("Parser task failed: {e}"))?;
+
+    if parsed_nodes.is_empty() {
+        return Err("No valid nodes found in subscription".to_string());
+    }
+
+    let derived_name = name
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| {
+            url::Url::parse(&clean_url)
+                .ok()
+                .and_then(|u| u.host_str().map(|h| h.to_string()))
+                .unwrap_or_else(|| "Subscription".to_string())
+        });
+
+    let sub_info = SubscriptionInfo {
+        id: sub_id.clone(),
+        name: derived_name,
+        url: clean_url,
+        upload_bytes: userinfo.upload_bytes,
+        download_bytes: userinfo.download_bytes,
+        total_bytes: userinfo.total_bytes,
+        expire_timestamp: userinfo.expire_timestamp,
+        updated_at: now_unix(),
+        node_count: parsed_nodes.len(),
+    };
+
+    let dto = {
+        let mut store = state.store.lock().unwrap();
+        store.subscriptions.retain(|s| s.id != sub_id);
+        store.subscriptions.insert(0, sub_info);
+        store.nodes.retain(|n| n.subscription_id != sub_id);
+        store.nodes.extend(parsed_nodes);
+
+        if store.active_node_id.is_none() {
+            if let Some(first) = store.nodes.first() {
+                store.active_node_id = Some(first.id.clone());
+            }
+        }
+        state.save_store(&store)?;
+        let core = state.core.lock().unwrap();
+        InitialStateDto {
+            subscriptions: store.subscriptions.clone(),
+            nodes: nodes_to_dtos(&store),
+            status: current_status_locked(&store, &core, None),
+            settings: store.settings.clone(),
+        }
+    };
+
+    Ok(dto)
+}
+
+#[tauri::command]
+fn import_raw_key(raw_key: String, state: State<'_, Arc<AppState>>) -> Result<InitialStateDto, String> {
+    let sub_id = "manual_imports".to_string();
+    let mut new_nodes = parser::parse_subscription_nodes(&raw_key, &sub_id);
+    if new_nodes.is_empty() {
+        return Err("Could not parse any valid server URI".to_string());
+    }
+
+    let mut store = state.store.lock().unwrap();
+    let offset = store.nodes.len();
+    for (i, n) in new_nodes.iter_mut().enumerate() {
+        n.id = format!("manual_{}_{}", now_unix(), offset + i);
+    }
+
+    if !store.subscriptions.iter().any(|s| s.id == sub_id) {
+        store.subscriptions.push(SubscriptionInfo {
+            id: sub_id.clone(),
+            name: "Imported Keys".to_string(),
+            url: "local://manual".to_string(),
+            upload_bytes: None,
+            download_bytes: None,
+            total_bytes: None,
+            expire_timestamp: None,
+            updated_at: now_unix(),
+            node_count: 0,
+        });
+    }
+
+    if let Some(first) = new_nodes.first() {
+        store.active_node_id = Some(first.id.clone());
+    }
+    store.nodes.extend(new_nodes);
+
+    let manual_count = store.nodes.iter().filter(|n| n.subscription_id == sub_id).count();
+    if let Some(sub) = store.subscriptions.iter_mut().find(|s| s.id == sub_id) {
+        sub.node_count = manual_count;
+        sub.updated_at = now_unix();
+    }
+
+    state.save_store(&store)?;
+    let core = state.core.lock().unwrap();
+    Ok(InitialStateDto {
+        subscriptions: store.subscriptions.clone(),
+        nodes: nodes_to_dtos(&store),
+        status: current_status_locked(&store, &core, None),
+        settings: store.settings.clone(),
+    })
+}
+
+#[tauri::command]
+fn delete_subscription(sub_id: String, state: State<'_, Arc<AppState>>) -> Result<InitialStateDto, String> {
+    let mut store = state.store.lock().unwrap();
+    store.subscriptions.retain(|s| s.id != sub_id);
+    store.nodes.retain(|n| n.subscription_id != sub_id);
+    if let Some(active) = &store.active_node_id {
+        if !store.nodes.iter().any(|n| &n.id == active) {
+            store.active_node_id = store.nodes.first().map(|n| n.id.clone());
+        }
+    }
+    state.save_store(&store)?;
+    let core = state.core.lock().unwrap();
+    Ok(InitialStateDto {
+        subscriptions: store.subscriptions.clone(),
+        nodes: nodes_to_dtos(&store),
+        status: current_status_locked(&store, &core, None),
+        settings: store.settings.clone(),
+    })
+}
+
+#[tauri::command]
+async fn update_settings(
+    settings: AppSettings,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<InitialStateDto, String> {
+    let was_connected = {
+        let mut store = state.store.lock().unwrap();
+        store.settings = settings;
+        state.save_store(&store)?;
+        state.core.lock().unwrap().is_some()
+    };
+
+    if was_connected {
+        disconnect_internal(&app, &state)?;
+        connect_internal(&app, &state).await?;
+    }
+
+    let store = state.store.lock().unwrap();
+    let core = state.core.lock().unwrap();
+    Ok(InitialStateDto {
+        subscriptions: store.subscriptions.clone(),
+        nodes: nodes_to_dtos(&store),
+        status: current_status_locked(&store, &core, None),
+        settings: store.settings.clone(),
+    })
+}
+
+#[tauri::command]
+fn list_running_apps() -> Vec<String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::collections::BTreeSet;
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+        let output = std::process::Command::new("tasklist")
+            .args(["/FO", "CSV", "/NH"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+
+        let Ok(out) = output else {
+            return Vec::new();
+        };
+        let text = String::from_utf8_lossy(&out.stdout);
+        let ignored = [
+            "svchost.exe",
+            "csrss.exe",
+            "wininit.exe",
+            "services.exe",
+            "lsass.exe",
+            "smss.exe",
+            "dwm.exe",
+            "conhost.exe",
+            "fontdrvhost.exe",
+            "tasklist.exe",
+            "system",
+            "system idle process",
+            "registry",
+            "memory compression",
+            "sing-box.exe",
+            "nyxtun.exe",
+        ];
+
+        let mut set = BTreeSet::new();
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if let Some(rest) = trimmed.strip_prefix('"') {
+                if let Some((name, _)) = rest.split_once('"') {
+                    let lower = name.to_ascii_lowercase();
+                    if lower.ends_with(".exe") && !ignored.contains(&lower.as_str()) {
+                        set.insert(name.to_string());
+                    }
+                }
+            }
+        }
+        set.into_iter().collect()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Vec::new()
+    }
+}
+
+#[tauri::command]
+fn toggle_favorite(node_id: String, state: State<'_, Arc<AppState>>) -> Result<Vec<String>, String> {
+    let mut store = state.store.lock().unwrap();
+    if let Some(pos) = store.favorite_node_ids.iter().position(|id| id == &node_id) {
+        store.favorite_node_ids.remove(pos);
+    } else {
+        store.favorite_node_ids.push(node_id);
+    }
+    state.save_store(&store)?;
+    Ok(store.favorite_node_ids.clone())
+}
+
+#[tauri::command]
+fn relaunch_as_admin(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        // Persist TUN mode before relaunching so the elevated instance starts in TUN mode
+        {
+            let mut store = state.store.lock().unwrap();
+            store.mode = ProxyMode::Tun;
+            let _ = state.save_store(&store);
+        }
+        stop_core_sync(&state);
+
+        let exe = std::env::current_exe()
+            .map_err(|e| format!("Failed to locate executable: {e}"))?;
+        let verb: Vec<u16> = std::ffi::OsStr::new("runas")
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let file: Vec<u16> = exe
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+
+        let res = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                verb.as_ptr(),
+                file.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                0, // SW_HIDE so debug console window does not pop up
+            )
+        };
+        if res <= 32 {
+            // User cancelled UAC or launch failed -> revert mode back to SystemProxy
+            let mut store = state.store.lock().unwrap();
+            store.mode = ProxyMode::SystemProxy;
+            let _ = state.save_store(&store);
+            return Err("Перезапуск от имени администратора отменён".to_string());
+        }
+        app.exit(0);
+        Ok(())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (app, state);
+        Ok(())
+    }
+}
+
+#[tauri::command]
+async fn set_mode(
+    mode: ProxyMode,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<ConnectionStatus, String> {
+    let was_connected = {
+        let mut store = state.store.lock().unwrap();
+        store.mode = mode;
+        state.save_store(&store)?;
+        state.core.lock().unwrap().is_some()
+    };
+
+    if was_connected {
+        disconnect_internal(&app, &state)?;
+        connect_internal(&app, &state).await
+    } else {
+        let store = state.store.lock().unwrap();
+        let core = state.core.lock().unwrap();
+        Ok(current_status_locked(&store, &core, None))
+    }
+}
+
+async fn connect_internal(app: &AppHandle, state: &Arc<AppState>) -> Result<ConnectionStatus, String> {
+    // Stop any previous instance cleanly
+    stop_core_sync(state);
+
+    let (nodes, active_tag, active_id, mode, settings) = {
+        let mut store = state.store.lock().unwrap();
+        if store.nodes.is_empty() {
+            return Err("Add a subscription or server key before connecting".to_string());
+        }
+        let active_id = store
+            .active_node_id
+            .clone()
+            .unwrap_or_else(|| store.nodes[0].id.clone());
+        let active_tag = store
+            .nodes
+            .iter()
+            .find(|n| n.id == active_id)
+            .or_else(|| store.nodes.first())
+            .map(|n| n.tag.clone())
+            .unwrap();
+        store.active_node_id = Some(active_id.clone());
+        push_recent_node(&mut store, &active_id);
+        let _ = state.save_store(&store);
+        (
+            store.nodes.clone(),
+            active_tag,
+            active_id,
+            store.mode,
+            store.settings.clone(),
+        )
+    };
+
+    let mixed_port = find_preferred_or_free_port(settings.mixed_port)?;
+    let clash_port = find_free_port()?;
+    let clash_secret = generate_secret();
+
+    let cfg = config_gen::generate_singbox_config(
+        &nodes,
+        Some(&active_tag),
+        mode,
+        mixed_port,
+        clash_port,
+        &clash_secret,
+        &settings,
+    );
+
+    std::fs::create_dir_all(&state.data_dir)
+        .map_err(|e| format!("Failed to create app data dir: {e}"))?;
+    let cfg_path = state.config_path();
+    let cfg_json = serde_json::to_string_pretty(&cfg)
+        .map_err(|e| format!("Failed to serialize sing-box config: {e}"))?;
+    std::fs::write(&cfg_path, cfg_json)
+        .map_err(|e| format!("Failed to write config.json: {e}"))?;
+
+    let sidecar = app
+        .shell()
+        .sidecar("sing-box")
+        .map_err(|e| format!("Failed to locate sing-box sidecar: {e}"))?
+        .args(["run", "-c", cfg_path.to_string_lossy().as_ref()]);
+
+    let (mut rx, child) = sidecar
+        .spawn()
+        .map_err(|e| format!("Failed to launch sing-box: {e}"))?;
+
+    if mode == ProxyMode::SystemProxy {
+        if let Err(e) = sysproxy::set_system_proxy(true, "127.0.0.1", mixed_port) {
+            let _ = child.kill();
+            return Err(e);
+        }
+    }
+
+    {
+        let mut core_guard = state.core.lock().unwrap();
+        *core_guard = Some(RunningCore {
+            child,
+            clash_port,
+            clash_secret: clash_secret.clone(),
+            mode,
+        });
+    }
+
+    // Monitor startup for immediate fatal errors (e.g. invalid config or missing admin for TUN)
+    let mut startup_err: Option<String> = None;
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(450);
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        match tokio::time::timeout(remaining, rx.recv()).await {
+            Ok(Some(CommandEvent::Stderr(line))) => {
+                let s = strip_ansi(&String::from_utf8_lossy(&line)).trim().to_string();
+                if s.contains("FATAL") || s.contains("ERROR") || s.contains("fatal") {
+                    startup_err = Some(s);
+                }
+            }
+            Ok(Some(CommandEvent::Terminated(payload))) => {
+                let msg = startup_err.unwrap_or_else(|| {
+                    format!("sing-box exited unexpectedly (code: {:?})", payload.code)
+                });
+                stop_core_sync(state);
+                refresh_tray(app);
+                return Err(msg);
+            }
+            Ok(Some(_)) => {}
+            Ok(None) => {
+                stop_core_sync(state);
+                refresh_tray(app);
+                return Err(startup_err.unwrap_or_else(|| "sing-box terminated".to_string()));
+            }
+            Err(_) => break,
+        }
+    }
+
+    // Continue watching process in background so unexpected exits clean up proxy & UI
+    let app_watch = app.clone();
+    let state_watch = state.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut last_err: Option<String> = None;
+        while let Some(ev) = rx.recv().await {
+            match ev {
+                CommandEvent::Stderr(line) => {
+                    let s = strip_ansi(&String::from_utf8_lossy(&line)).trim().to_string();
+                    if s.contains("FATAL") || s.contains("ERROR") {
+                        last_err = Some(s);
+                    }
+                }
+                CommandEvent::Terminated(_) => {
+                    let was_running = state_watch.core.lock().unwrap().is_some();
+                    if was_running {
+                        stop_core_sync(&state_watch);
+                        refresh_tray(&app_watch);
+                        let store = state_watch.store.lock().unwrap();
+                        let core = state_watch.core.lock().unwrap();
+                        let status = current_status_locked(&store, &core, last_err);
+                        let _ = app_watch.emit("connection-status", &status);
+                    }
+                    break;
+                }
+                _ => {}
+            }
+        }
+    });
+
+    let _ = clash_api::switch_proxy(clash_port, &clash_secret, &active_tag).await;
+
+    refresh_tray(app);
+    let store = state.store.lock().unwrap();
+    let core = state.core.lock().unwrap();
+    let status = current_status_locked(&store, &core, None);
+    let _ = app.emit("connection-status", &status);
+    let _ = active_id;
+    Ok(status)
+}
+
+fn disconnect_internal(app: &AppHandle, state: &Arc<AppState>) -> Result<ConnectionStatus, String> {
+    stop_core_sync(state);
+    refresh_tray(app);
+    let store = state.store.lock().unwrap();
+    let core = state.core.lock().unwrap();
+    let status = current_status_locked(&store, &core, None);
+    let _ = app.emit("connection-status", &status);
+    Ok(status)
+}
+
+#[tauri::command]
+async fn connect(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result<ConnectionStatus, String> {
+    connect_internal(&app, &state).await
+}
+
+#[tauri::command]
+fn disconnect(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result<ConnectionStatus, String> {
+    disconnect_internal(&app, &state)
+}
+
+async fn select_node_internal(
+    node_id: String,
+    app: &AppHandle,
+    state: &Arc<AppState>,
+) -> Result<ConnectionStatus, String> {
+    let (tag, clash_info) = {
+        let mut store = state.store.lock().unwrap();
+        let node = store
+            .nodes
+            .iter()
+            .find(|n| n.id == node_id)
+            .cloned()
+            .ok_or_else(|| "Server node not found".to_string())?;
+        store.active_node_id = Some(node.id.clone());
+        push_recent_node(&mut store, &node.id);
+        state.save_store(&store)?;
+
+        let core = state.core.lock().unwrap();
+        let info = core
+            .as_ref()
+            .map(|c| (c.clash_port, c.clash_secret.clone()));
+        (node.tag, info)
+    };
+
+    if let Some((port, secret)) = clash_info {
+        clash_api::switch_proxy(port, &secret, &tag).await?;
+    }
+
+    refresh_tray(app);
+    let store = state.store.lock().unwrap();
+    let core = state.core.lock().unwrap();
+    let status = current_status_locked(&store, &core, None);
+    let _ = app.emit("connection-status", &status);
+    Ok(status)
+}
+
+#[tauri::command]
+async fn select_node(
+    node_id: String,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<ConnectionStatus, String> {
+    select_node_internal(node_id, &app, &state).await
+}
+
+#[tauri::command]
+async fn ping_all(state: State<'_, Arc<AppState>>) -> Result<Vec<PingResult>, String> {
+    let (clash_info, nodes) = {
+        let core = state.core.lock().unwrap();
+        let store = state.store.lock().unwrap();
+        let info = core
+            .as_ref()
+            .map(|c| (c.clash_port, c.clash_secret.clone()));
+        (info, store.nodes.clone())
+    };
+
+    let results = if let Some((port, secret)) = clash_info {
+        let items: Vec<(String, String)> =
+            nodes.into_iter().map(|n| (n.id, n.tag)).collect();
+        clash_api::ping_batch_clash(port, secret, items).await?
+    } else {
+        let items: Vec<(String, String, String, u16)> = nodes
+            .into_iter()
+            .map(|n| (n.id, n.tag, n.address, n.port))
+            .collect();
+        clash_api::ping_batch_tcp(items).await
+    };
+
+    {
+        let mut store = state.store.lock().unwrap();
+        for r in &results {
+            if let Some(n) = store.nodes.iter_mut().find(|n| n.id == r.node_id) {
+                n.latency_ms = r.latency_ms;
+            }
+        }
+        let _ = state.save_store(&store);
+    }
+
+    Ok(results)
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            let urls: Vec<String> = argv
+                .into_iter()
+                .filter(|a| a.to_ascii_lowercase().starts_with("nyxtun://"))
+                .collect();
+            if !urls.is_empty() {
+                handle_deep_links(app, urls);
+            } else {
+                show_main_window(app);
+            }
+        }))
+        .plugin(tauri_plugin_deep_link::init())
+        .setup(|app| {
+            let data_dir = app
+                .path()
+                .app_data_dir()
+                .unwrap_or_else(|_| std::env::temp_dir().join("NyxTun"));
+
+            let store_path = data_dir.join("nyxtun_store.json");
+            let loaded_store: PersistedStore = std::fs::read_to_string(&store_path)
+                .ok()
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or_default();
+
+            let auto_connect = loaded_store.settings.auto_connect
+                && !loaded_store.nodes.is_empty()
+                && (loaded_store.mode != ProxyMode::Tun || is_admin());
+
+            let state = Arc::new(AppState {
+                store: Mutex::new(loaded_store),
+                core: Mutex::new(None),
+                data_dir,
+            });
+            app.manage(state.clone());
+
+            if auto_connect {
+                let app_handle = app.handle().clone();
+                let state_clone = state.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = connect_internal(&app_handle, &state_clone).await;
+                });
+            }
+
+            // Tray setup
+            let menu = build_tray_menu(app.handle(), &state)?;
+            let mut tray_builder = TrayIconBuilder::with_id("main-tray")
+                .menu(&menu)
+                .tooltip("NyxTun")
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| {
+                    let id = event.id().as_ref().to_string();
+                    let state = app.state::<Arc<AppState>>().inner().clone();
+                    if id == "tray_toggle" {
+                        let is_connected = state.core.lock().unwrap().is_some();
+                        let app_handle = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            if is_connected {
+                                let _ = disconnect_internal(&app_handle, &state);
+                            } else {
+                                let _ = connect_internal(&app_handle, &state).await;
+                            }
+                        });
+                    } else if id == "tray_show" {
+                        show_main_window(app);
+                    } else if id == "tray_quit" {
+                        stop_core_sync(&state);
+                        app.exit(0);
+                    } else if let Some(node_id) = id.strip_prefix("recent:") {
+                        let node_id = node_id.to_string();
+                        let app_handle = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let is_connected = state.core.lock().unwrap().is_some();
+                            if is_connected {
+                                let _ = select_node_internal(node_id, &app_handle, &state).await;
+                            } else {
+                                {
+                                    let mut s = state.store.lock().unwrap();
+                                    s.active_node_id = Some(node_id);
+                                    let _ = state.save_store(&s);
+                                }
+                                let _ = connect_internal(&app_handle, &state).await;
+                            }
+                        });
+                    }
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        show_main_window(tray.app_handle());
+                    }
+                });
+
+            if let Some(icon) = app.default_window_icon() {
+                tray_builder = tray_builder.icon(icon.clone());
+            }
+            tray_builder.build(app)?;
+
+            // Deep links on startup & runtime
+            #[cfg(desktop)]
+            {
+                let _ = app.deep_link().register_all();
+                let handle = app.handle().clone();
+                if let Ok(Some(urls)) = app.deep_link().get_current() {
+                    let raw: Vec<String> = urls.into_iter().map(|u| u.to_string()).collect();
+                    handle_deep_links(&handle, raw);
+                }
+                let handle_ev = app.handle().clone();
+                app.deep_link().on_open_url(move |event| {
+                    let raw: Vec<String> = event.urls().into_iter().map(|u| u.to_string()).collect();
+                    handle_deep_links(&handle_ev, raw);
+                });
+            }
+
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let state = window.state::<Arc<AppState>>();
+                let is_connected = state.core.lock().unwrap().is_some();
+                if is_connected {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_initial_state,
+            add_or_update_subscription,
+            import_raw_key,
+            delete_subscription,
+            toggle_favorite,
+            relaunch_as_admin,
+            update_settings,
+            list_running_apps,
+            set_mode,
+            connect,
+            disconnect,
+            select_node,
+            ping_all
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+
+    app.run(|app_handle, event| {
+        if let RunEvent::Exit = event {
+            let state = app_handle.state::<Arc<AppState>>();
+            stop_core_sync(&state);
+        }
+    });
+}
