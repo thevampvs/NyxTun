@@ -78,6 +78,30 @@ pub fn generate_singbox_config(
         json!({ "protocol": "dns", "action": "hijack-dns" }),
     ];
 
+    if settings.adblock {
+        route_rules.push(json!({
+            "domain_suffix": [
+                "doubleclick.net",
+                "googlesyndication.com",
+                "googleadservices.com",
+                "adservice.google.com",
+                "ads.yahoo.com",
+                "adnxs.com",
+                "criteo.com",
+                "taboola.com",
+                "outbrain.com",
+                "app-measurement.com",
+                "adjust.com",
+                "appsflyer.com",
+                "mc.yandex.ru",
+                "an.yandex.ru",
+                "ads.vk.com",
+                "adfox.ru"
+            ],
+            "action": "reject"
+        }));
+    }
+
     if settings.bypass_lan {
         route_rules.push(json!({ "ip_is_private": true, "outbound": "direct" }));
     }

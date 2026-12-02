@@ -4,8 +4,8 @@
 
 **Ультрабыстрый, лёгкий и приватный VPN-клиент для Windows на базе Rust (Tauri v2) + `sing-box`**
 
-[![Release](https://img.shields.io/github/v/release/VampVS/NyxTun?style=for-the-badge&color=22d3ee&label=Download)](https://github.com/VampVS/NyxTun/releases/latest)
-[![Platform](https://img.shields.io/badge/Platform-Windows%20x64-0ea5e9?style=for-the-badge)](https://github.com/VampVS/NyxTun/releases)
+[![Release](https://img.shields.io/github/v/release/thevampvs/NyxTun?style=for-the-badge&color=22d3ee&label=Download)](https://github.com/thevampvs/NyxTun/releases/latest)
+[![Platform](https://img.shields.io/badge/Platform-Windows%20x64-0ea5e9?style=for-the-badge)](https://github.com/thevampvs/NyxTun/releases)
 [![Core](https://img.shields.io/badge/Core-sing--box%201.14+-818cf8?style=for-the-badge)](https://github.com/SagerNet/sing-box)
 [![Telemetry](https://img.shields.io/badge/Telemetry-ZERO-10b981?style=for-the-badge)](#приватность-и-безопасность)
 
@@ -57,7 +57,7 @@
 
 ## Установка
 
-1. Скачайте последний установщик **`NyxTun_x.x.x_x64-setup.exe`** со страницы [Releases](https://github.com/VampVS/NyxTun/releases/latest).
+1. Скачайте последний установщик **`NyxTun_x.x.x_x64-setup.exe`** со страницы [Releases](https://github.com/thevampvs/NyxTun/releases/latest).
 2. Запустите установщик и откройте **NyxTun**.
 3. Вставьте ссылку на подписку или отдельный URI-ключ в левую панель и нажмите подключение.
 

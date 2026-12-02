@@ -3,27 +3,31 @@ import { invoke } from "@tauri-apps/api/core";
 import {
   AppWindow,
   Check,
+  Download,
   Globe,
+  HardDriveDownload,
   Loader2,
   Plus,
   RefreshCw,
   Settings,
   Shield,
   Sliders,
+  Upload,
   X,
 } from "lucide-react";
-import type { AppSettings, AppSplitMode, ProxyMode } from "./types";
+import type { AppSettings, AppSplitMode, InitialStateDto, ProxyMode } from "./types";
 
 interface SettingsModalProps {
   settings: AppSettings;
   mode: ProxyMode;
   onClose: () => void;
   onSave: (next: AppSettings) => Promise<void>;
+  onProfileImported: (data: InitialStateDto) => void;
 }
 
-type TabId = "apps" | "routing" | "network";
+type TabId = "apps" | "routing" | "network" | "backup";
 
-export function SettingsModal({ settings, mode, onClose, onSave }: SettingsModalProps) {
+export function SettingsModal({ settings, mode, onClose, onSave, onProfileImported }: SettingsModalProps) {
   const [draft, setDraft] = useState<AppSettings>(() => ({
     ...settings,
     split_apps: [...settings.split_apps],
@@ -40,6 +44,43 @@ export function SettingsModal({ settings, mode, onClose, onSave }: SettingsModal
 
   const [directText, setDirectText] = useState(settings.direct_domains.join(", "));
   const [proxyText, setProxyText] = useState(settings.proxy_domains.join(", "));
+  const [backupMsg, setBackupMsg] = useState<string | null>(null);
+
+  const handleExportProfile = async () => {
+    setBackupMsg(null);
+    try {
+      const json = await invoke<string>("export_profile");
+      const blob = new Blob([json], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `nyxtun-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setBackupMsg("Резервная копия успешно сохранена");
+    } catch (err) {
+      setBackupMsg(String(err));
+    }
+  };
+
+  const handleImportProfile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setBackupMsg(null);
+    try {
+      const text = await file.text();
+      const updated = await invoke<InitialStateDto>("import_profile", { jsonStr: text });
+      onProfileImported(updated);
+      setDraft(updated.settings);
+      setDirectText(updated.settings.direct_domains.join(", "));
+      setProxyText(updated.settings.proxy_domains.join(", "));
+      setBackupMsg("Профиль успешно восстановлен");
+    } catch (err) {
+      setBackupMsg(`Ошибка импорта: ${String(err)}`);
+    } finally {
+      e.target.value = "";
+    }
+  };
 
   const handleLoadRunningApps = async () => {
     setLoadingApps(true);
@@ -147,6 +188,17 @@ export function SettingsModal({ settings, mode, onClose, onSave }: SettingsModal
           >
             <Sliders className="h-3.5 w-3.5" />
             Сеть, DNS и TUN
+          </button>
+          <button
+            onClick={() => setTab("backup")}
+            className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12px] font-medium transition cursor-pointer ${
+              tab === "backup"
+                ? "bg-zinc-800 text-zinc-100"
+                : "text-zinc-400 hover:text-zinc-200"
+            }`}
+          >
+            <HardDriveDownload className="h-3.5 w-3.5" />
+            Бэкап
           </button>
         </div>
 
@@ -317,6 +369,21 @@ export function SettingsModal({ settings, mode, onClose, onSave }: SettingsModal
                 />
               </label>
 
+              <label className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-900/50 p-3.5 cursor-pointer">
+                <div>
+                  <div className="font-medium text-zinc-200">Блокировка рекламы и трекеров (AdBlock)</div>
+                  <div className="text-[11px] text-zinc-500">
+                    Блокировать рекламные сети и телеметрию на уровне ядра sing-box
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={draft.adblock}
+                  onChange={(e) => setDraft((p) => ({ ...p, adblock: e.target.checked }))}
+                  className="h-4 w-4 accent-zinc-100"
+                />
+              </label>
+
               <div>
                 <label className="mb-1.5 block text-[11px] font-medium text-zinc-400">
                   Домены напрямую (через запятую)
@@ -452,6 +519,71 @@ export function SettingsModal({ settings, mode, onClose, onSave }: SettingsModal
                   className="h-4 w-4 accent-zinc-100"
                 />
               </label>
+
+              <label className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-900/50 p-3.5 cursor-pointer">
+                <div>
+                  <div className="font-medium text-zinc-200">Запускать вместе с Windows</div>
+                  <div className="text-[11px] text-zinc-500">
+                    Добавляет NyxTun в автозагрузку Windows (сразу в трей)
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={draft.autostart}
+                  onChange={(e) => setDraft((p) => ({ ...p, autostart: e.target.checked }))}
+                  className="h-4 w-4 accent-zinc-100"
+                />
+              </label>
+
+              <label className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-900/50 p-3.5 cursor-pointer">
+                <div>
+                  <div className="font-medium text-zinc-200">Сворачивать в трей при запуске</div>
+                  <div className="text-[11px] text-zinc-500">
+                    Запускать приложение скрытым в системном трее
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={draft.start_minimized}
+                  onChange={(e) => setDraft((p) => ({ ...p, start_minimized: e.target.checked }))}
+                  className="h-4 w-4 accent-zinc-100"
+                />
+              </label>
+            </div>
+          )}
+
+          {tab === "backup" && (
+            <div className="space-y-4">
+              <div className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-4">
+                <div className="font-medium text-zinc-200">Резервная копия профиля</div>
+                <p className="mt-1 text-[11px] text-zinc-400">
+                  Экспорт сохраняет все ваши подписки, избранные серверы, режим работы и настройки маршрутизации в один JSON-файл для переноса на другой ПК.
+                </p>
+                <div className="mt-4 flex flex-wrap gap-2.5">
+                  <button
+                    onClick={handleExportProfile}
+                    className="flex items-center gap-1.5 rounded-md bg-zinc-100 px-3.5 py-2 text-[12px] font-semibold text-zinc-950 hover:bg-white cursor-pointer"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Экспорт профиля (.json)
+                  </button>
+
+                  <label className="flex items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-[12px] font-medium text-zinc-200 hover:bg-zinc-800 cursor-pointer">
+                    <Upload className="h-3.5 w-3.5" />
+                    Импорт профиля (.json)
+                    <input
+                      type="file"
+                      accept=".json,application/json"
+                      onChange={handleImportProfile}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                {backupMsg && (
+                  <div className="mt-3 text-[11px] text-emerald-400">{backupMsg}</div>
+                )}
+              </div>
             </div>
           )}
         </div>

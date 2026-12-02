@@ -38,7 +38,10 @@ pub struct AppSettings {
     pub strict_route: bool,
     pub bypass_lan: bool,
     pub bypass_ru: bool,
+    pub adblock: bool,
     pub auto_connect: bool,
+    pub autostart: bool,
+    pub start_minimized: bool,
     pub app_split_mode: AppSplitMode,
     pub split_apps: Vec<String>,
     pub direct_domains: Vec<String>,
@@ -55,7 +58,10 @@ impl Default for AppSettings {
             strict_route: true,
             bypass_lan: true,
             bypass_ru: false,
+            adblock: false,
             auto_connect: false,
+            autostart: false,
+            start_minimized: false,
             app_split_mode: AppSplitMode::All,
             split_apps: Vec::new(),
             direct_domains: Vec::new(),
@@ -160,4 +166,39 @@ pub struct DeepLinkPayload {
     pub kind: String, // "url" | "key"
     pub value: String,
     pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TrafficStats {
+    pub up_bps: u64,
+    pub down_bps: u64,
+    pub total_up: u64,
+    pub total_down: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConnectionItem {
+    pub id: String,
+    pub process: String,
+    pub host: String,
+    pub network: String,
+    pub rule: String,
+    pub outbound: String,
+    pub upload: u64,
+    pub download: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConnectionsSnapshot {
+    pub upload_total: u64,
+    pub download_total: u64,
+    pub connections: Vec<ConnectionItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IpInfo {
+    pub ip: String,
+    pub country: Option<String>,
+    pub country_code: Option<String>,
+    pub city: Option<String>,
 }

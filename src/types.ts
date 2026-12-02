@@ -9,7 +9,10 @@ export interface AppSettings {
   strict_route: boolean;
   bypass_lan: boolean;
   bypass_ru: boolean;
+  adblock: boolean;
   auto_connect: boolean;
+  autostart: boolean;
+  start_minimized: boolean;
   app_split_mode: AppSplitMode;
   split_apps: string[];
   direct_domains: string[];
@@ -75,4 +78,35 @@ export interface UpdateInfo {
   latest_version: string;
   release_url: string;
   download_url: string;
+}
+
+export interface TrafficStats {
+  up_bps: number;
+  down_bps: number;
+  total_up: number;
+  total_down: number;
+}
+
+export interface ConnectionItem {
+  id: string;
+  process: string;
+  host: string;
+  network: string;
+  rule: string;
+  outbound: string;
+  upload: number;
+  download: number;
+}
+
+export interface ConnectionsSnapshot {
+  upload_total: number;
+  download_total: number;
+  connections: ConnectionItem[];
+}
+
+export interface IpInfo {
+  ip: string;
+  country: string | null;
+  country_code: string | null;
+  city: string | null;
 }

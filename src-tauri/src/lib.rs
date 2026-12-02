@@ -5,8 +5,8 @@ mod parser;
 mod sysproxy;
 
 use crate::models::{
-    AppSettings, ConnectionStatus, DeepLinkPayload, PersistedStore, PingResult, ProxyMode,
-    ServerNodeDto, SubscriptionInfo,
+    AppSettings, ConnectionStatus, ConnectionsSnapshot, DeepLinkPayload, IpInfo, PersistedStore,
+    PingResult, ProxyMode, ServerNodeDto, SubscriptionInfo,
 };
 use rand::distributions::Alphanumeric;
 use rand::Rng;
@@ -23,6 +23,7 @@ use tauri_plugin_shell::ShellExt;
 
 struct RunningCore {
     child: CommandChild,
+    mixed_port: u16,
     clash_port: u16,
     clash_secret: String,
     mode: ProxyMode,
@@ -541,9 +542,149 @@ async fn update_settings(
     app: AppHandle,
     state: State<'_, Arc<AppState>>,
 ) -> Result<InitialStateDto, String> {
+    let _ = set_windows_autostart(settings.autostart);
     let was_connected = {
         let mut store = state.store.lock().unwrap();
         store.settings = settings;
+        state.save_store(&store)?;
+        state.core.lock().unwrap().is_some()
+    };
+
+    if was_connected {
+        disconnect_internal(&app, &state)?;
+        connect_internal(&app, &state).await?;
+    }
+
+    let store = state.store.lock().unwrap();
+    let core = state.core.lock().unwrap();
+    Ok(InitialStateDto {
+        subscriptions: store.subscriptions.clone(),
+        nodes: nodes_to_dtos(&store),
+        status: current_status_locked(&store, &core, None),
+        settings: store.settings.clone(),
+    })
+}
+
+fn set_windows_autostart(enable: bool) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use winreg::enums::*;
+        use winreg::RegKey;
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        let (key, _) = hkcu
+            .create_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Run")
+            .map_err(|e| format!("Registry error: {e}"))?;
+        if enable {
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let val = format!("\"{}\" --minimized", exe.to_string_lossy());
+            key.set_value("NyxTun", &val)
+                .map_err(|e| format!("Failed to set autostart: {e}"))?;
+        } else {
+            let _ = key.delete_value("NyxTun");
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = enable;
+        Ok(())
+    }
+}
+
+#[tauri::command]
+async fn get_connections(state: State<'_, Arc<AppState>>) -> Result<ConnectionsSnapshot, String> {
+    let info = {
+        let core = state.core.lock().unwrap();
+        core.as_ref().map(|c| (c.clash_port, c.clash_secret.clone()))
+    };
+    let Some((port, secret)) = info else {
+        return Ok(ConnectionsSnapshot {
+            upload_total: 0,
+            download_total: 0,
+            connections: Vec::new(),
+        });
+    };
+    clash_api::fetch_connections(port, &secret).await
+}
+
+#[tauri::command]
+async fn close_connections(state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    let info = {
+        let core = state.core.lock().unwrap();
+        core.as_ref().map(|c| (c.clash_port, c.clash_secret.clone()))
+    };
+    if let Some((port, secret)) = info {
+        clash_api::close_all_connections(port, &secret).await?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn check_external_ip(state: State<'_, Arc<AppState>>) -> Result<IpInfo, String> {
+    let mixed_port = {
+        let core = state.core.lock().unwrap();
+        core.as_ref().map(|c| c.mixed_port)
+    };
+
+    let mut builder = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(8))
+        .user_agent("NyxTun-IPCheck");
+
+    if let Some(port) = mixed_port {
+        let proxy = reqwest::Proxy::all(format!("http://127.0.0.1:{port}"))
+            .map_err(|e| format!("Proxy config error: {e}"))?;
+        builder = builder.proxy(proxy);
+    } else {
+        builder = builder.no_proxy();
+    }
+
+    let client = builder.build().map_err(|e| format!("HTTP client error: {e}"))?;
+    let resp = client
+        .get("http://ip-api.com/json/?fields=status,country,countryCode,city,query")
+        .send()
+        .await
+        .map_err(|e| format!("IP check failed: {e}"))?;
+
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct IpApiResp {
+        query: String,
+        country: Option<String>,
+        country_code: Option<String>,
+        city: Option<String>,
+    }
+
+    let data: IpApiResp = resp
+        .json()
+        .await
+        .map_err(|e| format!("Invalid IP response: {e}"))?;
+
+    Ok(IpInfo {
+        ip: data.query,
+        country: data.country,
+        country_code: data.country_code,
+        city: data.city,
+    })
+}
+
+#[tauri::command]
+fn export_profile(state: State<'_, Arc<AppState>>) -> Result<String, String> {
+    let store = state.store.lock().unwrap();
+    serde_json::to_string_pretty(&*store).map_err(|e| format!("Export failed: {e}"))
+}
+
+#[tauri::command]
+async fn import_profile(
+    json_str: String,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<InitialStateDto, String> {
+    let parsed: PersistedStore =
+        serde_json::from_str(&json_str).map_err(|e| format!("Invalid backup JSON: {e}"))?;
+    let _ = set_windows_autostart(parsed.settings.autostart);
+    let was_connected = {
+        let mut store = state.store.lock().unwrap();
+        *store = parsed;
         state.save_store(&store)?;
         state.core.lock().unwrap().is_some()
     };
@@ -721,7 +862,7 @@ async fn check_for_updates() -> Result<Option<UpdateInfo>, String> {
         .map_err(|e| e.to_string())?;
 
     let resp = client
-        .get("https://github.com/VampVS/NyxTun/releases/latest")
+        .get("https://github.com/thevampvs/NyxTun/releases/latest")
         .send()
         .await
         .map_err(|e| e.to_string())?;
@@ -740,12 +881,12 @@ async fn check_for_updates() -> Result<Option<UpdateInfo>, String> {
     let latest_clean = tag.trim_start_matches('v').to_string();
     if parse_semver_tuple(&latest_clean) > parse_semver_tuple(&current) {
         let download_url = format!(
-            "https://github.com/VampVS/NyxTun/releases/download/{tag}/NyxTun_{latest_clean}_x64-setup.exe"
+            "https://github.com/thevampvs/NyxTun/releases/download/{tag}/NyxTun_{latest_clean}_x64-setup.exe"
         );
         Ok(Some(UpdateInfo {
             current_version: current,
             latest_version: latest_clean,
-            release_url: format!("https://github.com/VampVS/NyxTun/releases/tag/{tag}"),
+            release_url: format!("https://github.com/thevampvs/NyxTun/releases/tag/{tag}"),
             download_url,
         }))
     } else {
@@ -852,6 +993,7 @@ async fn connect_internal(app: &AppHandle, state: &Arc<AppState>) -> Result<Conn
         let mut core_guard = state.core.lock().unwrap();
         *core_guard = Some(RunningCore {
             child,
+            mixed_port,
             clash_port,
             clash_secret: clash_secret.clone(),
             mode,
@@ -922,6 +1064,13 @@ async fn connect_internal(app: &AppHandle, state: &Arc<AppState>) -> Result<Conn
     });
 
     let _ = clash_api::switch_proxy(clash_port, &clash_secret, &active_tag).await;
+
+    // Stream live traffic speed from Clash API
+    let app_traffic = app.clone();
+    let secret_traffic = clash_secret.clone();
+    tauri::async_runtime::spawn(async move {
+        clash_api::stream_traffic_loop(clash_port, secret_traffic, app_traffic).await;
+    });
 
     refresh_tray(app);
     let store = state.store.lock().unwrap();
@@ -1065,6 +1214,9 @@ pub fn run() {
             // Clean up any orphaned sing-box process from a previous crash/kill
             cleanup_orphaned_singbox();
 
+            let start_minimized = std::env::args().any(|a| a == "--minimized")
+                || loaded_store.settings.start_minimized;
+
             let auto_connect = loaded_store.settings.auto_connect
                 && !loaded_store.nodes.is_empty()
                 && (loaded_store.mode != ProxyMode::Tun || is_admin());
@@ -1075,6 +1227,12 @@ pub fn run() {
                 data_dir,
             });
             app.manage(state.clone());
+
+            if start_minimized {
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.hide();
+                }
+            }
 
             if auto_connect {
                 let app_handle = app.handle().clone();
@@ -1179,6 +1337,11 @@ pub fn run() {
             relaunch_as_admin,
             check_for_updates,
             update_settings,
+            get_connections,
+            close_connections,
+            check_external_ip,
+            export_profile,
+            import_profile,
             list_running_apps,
             set_mode,
             connect,

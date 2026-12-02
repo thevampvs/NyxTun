@@ -24,16 +24,19 @@ import {
   X,
 } from "lucide-react";
 import "./App.css";
+import { ConnectionsModal } from "./ConnectionsModal";
 import { SettingsModal } from "./SettingsModal";
 import type {
   AppSettings,
   ConnectionStatus,
   DeepLinkPayload,
   InitialStateDto,
+  IpInfo,
   PingResult,
   ProxyMode,
   ServerNodeDto,
   SubscriptionInfo,
+  TrafficStats,
   UpdateInfo,
 } from "./types";
 
@@ -82,7 +85,11 @@ export function App() {
   const [deepLinkPrompt, setDeepLinkPrompt] = useState<DeepLinkPayload | null>(null);
   const [tunAdminPrompt, setTunAdminPrompt] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showConnections, setShowConnections] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [traffic, setTraffic] = useState<TrafficStats | null>(null);
+  const [ipInfo, setIpInfo] = useState<IpInfo | null>(null);
+  const [checkingIp, setCheckingIp] = useState(false);
   const [settings, setSettings] = useState<AppSettings>({
     mixed_port: 10808,
     remote_dns: "1.1.1.1",
@@ -91,7 +98,10 @@ export function App() {
     strict_route: true,
     bypass_lan: true,
     bypass_ru: false,
+    adblock: false,
     auto_connect: false,
+    autostart: false,
+    start_minimized: false,
     app_split_mode: "all",
     split_apps: [],
     direct_domains: [],
@@ -128,9 +138,16 @@ export function App() {
 
     const unlistenStatus = listen<ConnectionStatus>("connection-status", (e) => {
       setStatus(e.payload);
+      if (!e.payload.connected) {
+        setTraffic(null);
+      }
       if (e.payload.error) {
         setErrorBanner(e.payload.error);
       }
+    });
+
+    const unlistenTraffic = listen<TrafficStats>("traffic-stats", (e) => {
+      setTraffic(e.payload);
     });
 
     const unlistenDeepLink = listen<DeepLinkPayload>("deep-link-import", (e) => {
@@ -139,6 +156,7 @@ export function App() {
 
     return () => {
       unlistenStatus.then((fn) => fn());
+      unlistenTraffic.then((fn) => fn());
       unlistenDeepLink.then((fn) => fn());
     };
   }, [applyInitialState]);
@@ -214,6 +232,19 @@ export function App() {
       settings: nextSettings,
     });
     applyInitialState(updated);
+  };
+
+  const handleCheckIp = async () => {
+    if (checkingIp) return;
+    setCheckingIp(true);
+    try {
+      const info = await invoke<IpInfo>("check_external_ip");
+      setIpInfo(info);
+    } catch (err) {
+      setErrorBanner(String(err));
+    } finally {
+      setCheckingIp(false);
+    }
   };
 
   const handleToggleFavorite = async (e: React.MouseEvent, nodeId: string) => {
@@ -446,6 +477,29 @@ export function App() {
               TUN
             </button>
           </div>
+
+          {/* Live Speed + IP Check */}
+          <div className="flex items-center justify-between text-[11px] text-zinc-400">
+            <div className="font-mono tabular-nums">
+              {status.connected && traffic ? (
+                <span>
+                  <span className="text-emerald-400">↓ {formatBytes(traffic.down_bps)}/s</span>
+                  {" · "}
+                  <span className="text-zinc-300">↑ {formatBytes(traffic.up_bps)}/s</span>
+                </span>
+              ) : (
+                <span className="text-zinc-600">↓ 0 B/s · ↑ 0 B/s</span>
+              )}
+            </div>
+            <button
+              onClick={handleCheckIp}
+              disabled={checkingIp}
+              title="Проверить внешний IP"
+              className="rounded border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-[10px] font-medium text-zinc-300 hover:border-zinc-700 hover:text-white cursor-pointer"
+            >
+              {checkingIp ? "..." : ipInfo ? `${ipInfo.country_code ?? ""} ${ipInfo.ip}` : "Проверить IP"}
+            </button>
+          </div>
         </div>
 
         {/* Add Subscription / Key */}
@@ -499,19 +553,33 @@ export function App() {
               const total = sub.total_bytes ?? 0;
               const pct = total > 0 ? Math.min(100, Math.round((used / total) * 100)) : 0;
               const isSelected = selectedSubId === sub.id;
+              const isExpired =
+                sub.expire_timestamp != null &&
+                sub.expire_timestamp > 0 &&
+                sub.expire_timestamp * 1000 < Date.now();
+              const isExhausted = total > 0 && used >= total;
 
               return (
                 <div
                   key={sub.id}
                   onClick={() => setSelectedSubId(isSelected ? null : sub.id)}
                   className={`rounded-lg border p-2.5 text-[12px] transition cursor-pointer ${
-                    isSelected
+                    isExpired || isExhausted
+                      ? "border-rose-500/40 bg-rose-500/5"
+                      : isSelected
                       ? "border-zinc-500 bg-zinc-800/70"
                       : "border-zinc-800/80 bg-zinc-900/50 hover:border-zinc-700"
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium text-zinc-200 truncate">{sub.name}</span>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="font-medium text-zinc-200 truncate">{sub.name}</span>
+                      {(isExpired || isExhausted) && (
+                        <span className="shrink-0 rounded bg-rose-500/20 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-rose-300 border border-rose-500/30">
+                          {isExpired ? "Истекла" : "Лимит"}
+                        </span>
+                      )}
+                    </div>
                     <div className="flex items-center gap-0.5 shrink-0">
                       {sub.url.startsWith("http") && (
                         <button
@@ -713,6 +781,15 @@ export function App() {
               )}
               Пинг всех
             </button>
+
+            <button
+              onClick={() => setShowConnections(true)}
+              disabled={!status.connected}
+              title="Монитор активных соединений"
+              className="flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-[12px] font-medium text-zinc-300 hover:bg-zinc-800 disabled:opacity-40 transition cursor-pointer"
+            >
+              Соединения
+            </button>
           </div>
         </div>
 
@@ -828,7 +905,13 @@ export function App() {
           mode={status.mode}
           onClose={() => setShowSettings(false)}
           onSave={handleSaveSettings}
+          onProfileImported={applyInitialState}
         />
+      )}
+
+      {/* Connections Monitor Modal */}
+      {showConnections && (
+        <ConnectionsModal onClose={() => setShowConnections(false)} />
       )}
 
       {/* TUN Admin Elevation Modal */}
