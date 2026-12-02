@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import "./App.css";
 import { ConnectionsModal } from "./ConnectionsModal";
+import { getIntlLocale, normalizeLang, t, type LangCode } from "./i18n";
 import { SettingsModal } from "./SettingsModal";
 import type {
   AppSettings,
@@ -50,10 +51,10 @@ function formatBytes(bytes: number | null | undefined): string {
   return `${(bytes / Math.pow(1024, i)).toFixed(i >= 2 ? 1 : 0)} ${units[i]}`;
 }
 
-function formatExpire(ts: number | null | undefined): string {
-  if (!ts) return "Без срока";
+function formatExpire(ts: number | null | undefined, lang: LangCode): string {
+  if (!ts) return t(lang, "noExpiry");
   const d = new Date(ts * 1000);
-  return d.toLocaleDateString("ru-RU", { day: "2-digit", month: "short", year: "numeric" });
+  return d.toLocaleDateString(getIntlLocale(lang), { day: "2-digit", month: "short", year: "numeric" });
 }
 
 function latencyColor(ms: number | null): string {
@@ -91,6 +92,7 @@ export function App() {
   const [ipInfo, setIpInfo] = useState<IpInfo | null>(null);
   const [checkingIp, setCheckingIp] = useState(false);
   const [settings, setSettings] = useState<AppSettings>({
+    language: "ru",
     mixed_port: 10808,
     remote_dns: "1.1.1.1",
     dns_strategy: "prefer_ipv4",
@@ -383,6 +385,7 @@ export function App() {
     overscan: 12,
   });
 
+  const lang = normalizeLang(settings.language);
   const theme = settings.theme;
   const hasBgImage = Boolean(theme?.bg_image?.trim());
   const surfaceAlpha = hasBgImage ? (theme?.panel_opacity ?? 88) / 100 : 1;
@@ -452,7 +455,7 @@ export function App() {
             </span>
             <button
               onClick={() => setShowSettings(true)}
-              title="Настройки"
+              title={t(lang, "settings")}
               className="rounded-md border border-zinc-800 bg-zinc-900/90 p-1.5 text-zinc-400 hover:border-zinc-700 hover:text-zinc-100 transition cursor-pointer"
             >
               <Settings className="h-3.5 w-3.5" />
@@ -496,13 +499,13 @@ export function App() {
             <div className="w-full min-w-0">
               <div className="text-[14px] font-semibold text-zinc-100">
                 {isConnecting
-                  ? "Применение..."
+                  ? t(lang, "applying")
                   : status.connected
-                  ? "Подключено"
-                  : "Подключиться"}
+                  ? t(lang, "connected")
+                  : t(lang, "connect")}
               </div>
               <div className="mt-1 truncate text-[11px] text-zinc-400">
-                {status.active_node_name ?? "Сервер не выбран"}
+                {status.active_node_name ?? t(lang, "noServerSelected")}
               </div>
             </div>
           </button>
@@ -549,10 +552,10 @@ export function App() {
             <button
               onClick={handleCheckIp}
               disabled={checkingIp}
-              title="Проверить внешний IP"
+              title={t(lang, "checkIp")}
               className="rounded border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-[10px] font-medium text-zinc-300 hover:border-zinc-700 hover:text-white cursor-pointer"
             >
-              {checkingIp ? "..." : ipInfo ? `${ipInfo.country_code ?? ""} ${ipInfo.ip}` : "Проверить IP"}
+              {checkingIp ? "..." : ipInfo ? `${ipInfo.country_code ?? ""} ${ipInfo.ip}` : t(lang, "checkIp")}
             </button>
           </div>
         </div>
@@ -565,13 +568,13 @@ export function App() {
               value={inputUrl}
               onChange={(e) => setInputUrl(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && handleAddOrImport()}
-              placeholder="URL подписки или ключ..."
+              placeholder={t(lang, "subPlaceholder")}
               className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-[12px] text-zinc-200 placeholder:text-zinc-600 focus:border-zinc-600 focus:outline-none"
             />
             <button
               onClick={() => handleAddOrImport()}
               disabled={isImporting || !inputUrl.trim()}
-              title="Добавить"
+              title={t(lang, "add")}
               className="flex shrink-0 items-center justify-center rounded-md bg-zinc-100 px-2.5 text-zinc-950 hover:bg-white disabled:opacity-35 transition cursor-pointer"
             >
               {isImporting ? (
@@ -587,20 +590,20 @@ export function App() {
         <div className="flex-1 overflow-y-auto p-3 space-y-1.5">
           {subscriptions.length > 0 && (
             <div className="flex items-center justify-between px-1 pb-1 text-[11px] text-zinc-500">
-              <span>Подписки ({subscriptions.length})</span>
+              <span>{t(lang, "subscriptions")} ({subscriptions.length})</span>
               {selectedSubId && (
                 <button
                   onClick={() => setSelectedSubId(null)}
                   className="text-zinc-300 hover:text-white cursor-pointer"
                 >
-                  Сбросить фильтр
+                  {t(lang, "resetFilter")}
                 </button>
               )}
             </div>
           )}
           {subscriptions.length === 0 ? (
             <div className="rounded-lg border border-dashed border-zinc-800 p-4 text-center text-[12px] text-zinc-500">
-              Добавьте URL подписки или вставьте URI-ключ
+              {t(lang, "noSubscriptions")}
             </div>
           ) : (
             subscriptions.map((sub) => {
@@ -631,7 +634,7 @@ export function App() {
                       <span className="font-medium text-zinc-200 truncate">{sub.name}</span>
                       {(isExpired || isExhausted) && (
                         <span className="shrink-0 rounded bg-rose-500/20 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-rose-300 border border-rose-500/30">
-                          {isExpired ? "Истекла" : "Лимит"}
+                          {isExpired ? t(lang, "expired") : t(lang, "limitReached")}
                         </span>
                       )}
                     </div>
@@ -668,8 +671,8 @@ export function App() {
                   </div>
 
                   <div className="mt-1 flex items-center justify-between text-[11px] text-zinc-500 tabular-nums">
-                    <span>{sub.node_count} серв.</span>
-                    <span>{formatExpire(sub.expire_timestamp)}</span>
+                    <span>{sub.node_count} {t(lang, "serversShort")}</span>
+                    <span>{formatExpire(sub.expire_timestamp, lang)}</span>
                   </div>
 
                   {total > 0 && (
@@ -708,8 +711,8 @@ export function App() {
             <div className="flex items-center gap-2 min-w-0">
               <Download className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
               <span className="truncate text-zinc-200">
-                Доступно обновление <b>NyxTun v{updateInfo.latest_version}</b>{" "}
-                <span className="text-zinc-400">(установлена v{updateInfo.current_version})</span>
+                {t(lang, "updateAvailable")} <b>NyxTun v{updateInfo.latest_version}</b>{" "}
+                <span className="text-zinc-400">({t(lang, "installed")} v{updateInfo.current_version})</span>
               </span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
@@ -717,7 +720,7 @@ export function App() {
                 onClick={() => openUrl(updateInfo.download_url)}
                 className="rounded-md bg-emerald-500 px-2.5 py-1 text-[11px] font-semibold text-zinc-950 hover:bg-emerald-400 cursor-pointer"
               >
-                Скачать .exe
+                {t(lang, "downloadExe")}
               </button>
               <button
                 onClick={() => openUrl(updateInfo.release_url)}
@@ -785,7 +788,7 @@ export function App() {
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder={`Поиск (${nodes.length})...`}
+              placeholder={`${t(lang, "searchPlaceholder")} (${nodes.length})...`}
               className="w-full rounded-md border border-zinc-800 bg-zinc-950 py-1.5 pl-8 pr-3 text-[12px] text-zinc-200 placeholder:text-zinc-600 focus:border-zinc-600 focus:outline-none"
             />
           </div>
@@ -816,7 +819,7 @@ export function App() {
               }`}
             >
               <Star className={`h-3.5 w-3.5 ${onlyFavorites ? "fill-amber-400 text-amber-400" : ""}`} />
-              Избранное
+              {t(lang, "favorites")}
             </button>
 
             <button
@@ -828,7 +831,7 @@ export function App() {
               }`}
             >
               <ArrowUpDown className="h-3.5 w-3.5" />
-              Пинг
+              {t(lang, "pingSort")}
             </button>
 
             <button
@@ -841,16 +844,16 @@ export function App() {
               ) : (
                 <Activity className="h-3.5 w-3.5" />
               )}
-              Пинг всех
+              {t(lang, "pingAll")}
             </button>
 
             <button
               onClick={() => setShowConnections(true)}
               disabled={!status.connected}
-              title="Монитор активных соединений"
+              title={t(lang, "activeConnections")}
               className="flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-[12px] font-medium text-zinc-300 hover:bg-zinc-800 disabled:opacity-40 transition cursor-pointer"
             >
-              Соединения
+              {t(lang, "connections")}
             </button>
           </div>
         </div>
@@ -861,12 +864,10 @@ export function App() {
             <div className="flex h-full flex-col items-center justify-center text-zinc-500">
               <Shield className="mb-2.5 h-8 w-8 text-zinc-700" />
               <p className="text-[13px] font-medium text-zinc-400">
-                {nodes.length === 0 ? "Нет серверов" : "Ничего не найдено"}
+                {nodes.length === 0 ? t(lang, "noServers") : t(lang, "nothingFound")}
               </p>
               <p className="mt-0.5 text-[12px] text-zinc-600">
-                {nodes.length === 0
-                  ? "Добавьте подписку или ключ слева"
-                  : "Измените поисковый запрос или фильтры"}
+                {nodes.length === 0 ? t(lang, "addLeftHint") : t(lang, "changeFilterHint")}
               </p>
             </div>
           ) : (
@@ -973,7 +974,7 @@ export function App() {
 
       {/* Connections Monitor Modal */}
       {showConnections && (
-        <ConnectionsModal onClose={() => setShowConnections(false)} />
+        <ConnectionsModal lang={lang} onClose={() => setShowConnections(false)} />
       )}
 
       {/* TUN Admin Elevation Modal */}
@@ -986,10 +987,10 @@ export function App() {
               </div>
               <div>
                 <h2 className="text-[13px] font-semibold text-zinc-100">
-                  Требуются права администратора
+                  {t(lang, "adminRequired")}
                 </h2>
                 <p className="mt-1 text-[12px] leading-relaxed text-zinc-400">
-                  Для работы режима <span className="text-zinc-200 font-medium">TUN</span> (системный виртуальный адаптер) приложение должно быть запущено от имени администратора.
+                  {t(lang, "adminTunDesc")}
                 </p>
               </div>
             </div>
@@ -999,13 +1000,13 @@ export function App() {
                 onClick={handleCancelTunAdmin}
                 className="rounded-md border border-zinc-700 bg-zinc-900 px-3.5 py-1.5 text-[12px] font-medium text-zinc-300 hover:bg-zinc-800 cursor-pointer"
               >
-                Отмена (System Proxy)
+                {t(lang, "cancelProxy")}
               </button>
               <button
                 onClick={handleRelaunchAdmin}
                 className="rounded-md bg-zinc-100 px-3.5 py-1.5 text-[12px] font-semibold text-zinc-950 hover:bg-white cursor-pointer"
               >
-                Перезапустить от админа
+                {t(lang, "relaunchAdmin")}
               </button>
             </div>
           </div>

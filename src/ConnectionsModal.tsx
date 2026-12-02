@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Activity, Search, Trash2, X } from "lucide-react";
+import { t, type LangCode } from "./i18n";
 import type { ConnectionsSnapshot } from "./types";
 
 interface ConnectionsModalProps {
+  lang: LangCode;
   onClose: () => void;
 }
 
@@ -14,7 +16,7 @@ function formatBytes(bytes: number): string {
   return `${(bytes / Math.pow(1024, i + 1)).toFixed(1)} ${units[i]}`;
 }
 
-export function ConnectionsModal({ onClose }: ConnectionsModalProps) {
+export function ConnectionsModal({ lang, onClose }: ConnectionsModalProps) {
   const [snap, setSnap] = useState<ConnectionsSnapshot>({
     upload_total: 0,
     download_total: 0,
@@ -60,7 +62,7 @@ export function ConnectionsModal({ onClose }: ConnectionsModalProps) {
         <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-3.5">
           <div className="flex items-center gap-2.5 text-[13px] font-semibold text-zinc-100">
             <Activity className="h-4 w-4 text-zinc-400" />
-            Активные соединения ({snap.connections.length})
+            {t(lang, "activeConnections")} ({snap.connections.length})
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -68,7 +70,7 @@ export function ConnectionsModal({ onClose }: ConnectionsModalProps) {
               className="flex items-center gap-1 rounded-md border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-zinc-300 hover:bg-zinc-800 hover:text-rose-300 cursor-pointer"
             >
               <Trash2 className="h-3 w-3" />
-              Закрыть все
+              {t(lang, "closeAll")}
             </button>
             <button
               onClick={onClose}
@@ -86,7 +88,7 @@ export function ConnectionsModal({ onClose }: ConnectionsModalProps) {
               type="text"
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
-              placeholder="Фильтр по процессу, домену или маршруту (proxy / direct)..."
+              placeholder={t(lang, "connFilter")}
               className="w-full rounded-md border border-zinc-800 bg-zinc-950 py-1.5 pl-8 pr-3 text-[12px] text-zinc-200 placeholder:text-zinc-600 focus:border-zinc-600 focus:outline-none"
             />
           </div>
@@ -95,7 +97,7 @@ export function ConnectionsModal({ onClose }: ConnectionsModalProps) {
         <div className="flex-1 overflow-y-auto p-3 space-y-1">
           {list.length === 0 ? (
             <div className="flex h-full items-center justify-center text-[12px] text-zinc-500">
-              Нет активных соединений
+              {t(lang, "noActiveConnections")}
             </div>
           ) : (
             list.map((c) => {

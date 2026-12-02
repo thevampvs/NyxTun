@@ -8,6 +8,7 @@ import {
   Globe,
   HardDriveDownload,
   Image as ImageIcon,
+  Languages,
   Loader2,
   Palette,
   Plus,
@@ -18,6 +19,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import { LANGUAGES, normalizeLang, t } from "./i18n";
 import type { AppSettings, AppSplitMode, InitialStateDto, ProxyMode, ThemeConfig } from "./types";
 
 const THEME_PRESETS: ThemeConfig[] = [
@@ -93,6 +95,7 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
   const [backupMsg, setBackupMsg] = useState<string | null>(null);
   const [themeMsg, setThemeMsg] = useState<string | null>(null);
   const [themePasteText, setThemePasteText] = useState("");
+  const lang = normalizeLang(draft.language);
 
   const updateTheme = (patch: Partial<ThemeConfig>) => {
     setDraft((prev) => ({ ...prev, theme: { ...prev.theme, ...patch } }));
@@ -254,18 +257,34 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
         <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-3.5">
           <div className="flex items-center gap-2 text-[13px] font-semibold text-zinc-100">
             <Settings className="h-4 w-4 text-zinc-400" />
-            Настройки
+            {t(lang, "settings")}
           </div>
-          <button
-            onClick={onClose}
-            className="rounded-md p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200 cursor-pointer"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1">
+              <Languages className="h-3.5 w-3.5 text-zinc-400" />
+              <select
+                value={lang}
+                onChange={(e) => setDraft((p) => ({ ...p, language: e.target.value }))}
+                className="bg-transparent text-[11px] font-medium text-zinc-200 focus:outline-none cursor-pointer"
+              >
+                {LANGUAGES.map((l) => (
+                  <option key={l.code} value={l.code} className="bg-zinc-900 text-zinc-100">
+                    {l.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button
+              onClick={onClose}
+              className="rounded-md p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200 cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
         {/* Tabs */}
-        <div className="flex gap-1 border-b border-zinc-800 bg-[#0b0b0e] px-5 py-2">
+        <div className="flex flex-wrap gap-1 border-b border-zinc-800 bg-[#0b0b0e] px-5 py-2">
           <button
             onClick={() => setTab("apps")}
             className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12px] font-medium transition cursor-pointer ${
@@ -275,7 +294,7 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
             }`}
           >
             <AppWindow className="h-3.5 w-3.5" />
-            Программы
+            {t(lang, "tabApps")}
           </button>
           <button
             onClick={() => setTab("routing")}
@@ -286,7 +305,7 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
             }`}
           >
             <Globe className="h-3.5 w-3.5" />
-            Маршрутизация
+            {t(lang, "tabRouting")}
           </button>
           <button
             onClick={() => setTab("network")}
@@ -297,7 +316,7 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
             }`}
           >
             <Sliders className="h-3.5 w-3.5" />
-            Сеть, DNS и TUN
+            {t(lang, "tabNetwork")}
           </button>
           <button
             onClick={() => setTab("theme")}
@@ -308,7 +327,7 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
             }`}
           >
             <Palette className="h-3.5 w-3.5" />
-            Темы и фон
+            {t(lang, "tabTheme")}
           </button>
           <button
             onClick={() => setTab("backup")}
@@ -319,7 +338,7 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
             }`}
           >
             <HardDriveDownload className="h-3.5 w-3.5" />
-            Бэкап
+            {t(lang, "tabBackup")}
           </button>
         </div>
 
@@ -908,7 +927,7 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
             onClick={onClose}
             className="rounded-md border border-zinc-700 bg-zinc-900 px-3.5 py-1.5 text-[12px] font-medium text-zinc-300 hover:bg-zinc-800 cursor-pointer"
           >
-            Отмена
+            {t(lang, "cancel")}
           </button>
           <button
             onClick={handleSave}
@@ -916,7 +935,7 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
             className="flex items-center gap-1.5 rounded-md bg-zinc-100 px-4 py-1.5 text-[12px] font-semibold text-zinc-950 hover:bg-white disabled:opacity-50 cursor-pointer"
           >
             {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            Сохранить
+            {t(lang, "save")}
           </button>
         </div>
       </div>

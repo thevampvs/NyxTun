@@ -13,6 +13,7 @@ export interface ThemeConfig {
 }
 
 export interface AppSettings {
+  language: string;
   mixed_port: number;
   remote_dns: string;
   dns_strategy: string;

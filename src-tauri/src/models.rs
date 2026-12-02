@@ -59,6 +59,7 @@ impl Default for ThemeConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
+    pub language: String,
     pub mixed_port: u16,
     pub remote_dns: String,
     pub dns_strategy: String,
@@ -80,6 +81,7 @@ pub struct AppSettings {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
+            language: "ru".to_string(),
             mixed_port: 10808,
             remote_dns: "1.1.1.1".to_string(),
             dns_strategy: "prefer_ipv4".to_string(),
