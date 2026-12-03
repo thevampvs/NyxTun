@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { save } from "@tauri-apps/plugin-dialog";
+import { writeTextFile } from "@tauri-apps/plugin-fs";
 import {
   AppWindow,
   Check,
@@ -117,16 +119,26 @@ export function SettingsModal({ settings, mode, platform, onClose, onSave, onPro
     e.target.value = "";
   };
 
-  const handleExportTheme = () => {
-    const json = JSON.stringify(draft.theme, null, 2);
-    const blob = new Blob([json], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `nyxtun-theme-${(draft.theme.name || "custom").toLowerCase().replace(/\s+/g, "-")}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    setThemeMsg("Файл темы сохранён");
+  const saveJsonWithPicker = async (defaultName: string, content: string): Promise<boolean> => {
+    const filePath = await save({
+      defaultPath: defaultName,
+      filters: [{ name: "JSON", extensions: ["json"] }],
+    });
+    if (!filePath) return false;
+    await writeTextFile(filePath, content);
+    return true;
+  };
+
+  const handleExportTheme = async () => {
+    try {
+      const json = JSON.stringify(draft.theme, null, 2);
+      const name = `nyxtun-theme-${(draft.theme.name || "custom").toLowerCase().replace(/\s+/g, "-")}.json`;
+      if (await saveJsonWithPicker(name, json)) {
+        setThemeMsg("Файл темы сохранён");
+      }
+    } catch (err) {
+      setThemeMsg(String(err));
+    }
   };
 
   const handleCopyTheme = async () => {
@@ -165,14 +177,10 @@ export function SettingsModal({ settings, mode, platform, onClose, onSave, onPro
     setBackupMsg(null);
     try {
       const json = await invoke<string>("export_profile");
-      const blob = new Blob([json], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `nyxtun-backup-${new Date().toISOString().slice(0, 10)}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
-      setBackupMsg("Резервная копия успешно сохранена");
+      const name = `nyxtun-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      if (await saveJsonWithPicker(name, json)) {
+        setBackupMsg("Резервная копия успешно сохранена");
+      }
     } catch (err) {
       setBackupMsg(String(err));
     }

@@ -128,7 +128,15 @@ jobs:
             -j4
           cp /tmp/hev/libs/arm64-v8a/libhev-socks5-tunnel.so "$JNI_DIR/libhev-socks5-tunnel.so"
 
+      - name: Restore or initialize persistent Android keystore
+        uses: actions/cache@v4
+        with:
+          path: ~/.nyxtun-keystore
+          key: nyxtun-apk-keystore-v1
+
       - name: Build & Sign Android APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
           npx tauri android build --apk --target aarch64
 
@@ -141,19 +149,25 @@ jobs:
           VER=$(node -p "require('./package.json').version")
           OUT_APK="NyxTun_${VER}_android_arm64.apk"
 
-          keytool -genkeypair -v \
-            -keystore /tmp/nyxtun.jks \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -alias nyxtun \
-            -storepass nyxtun123 -keypass nyxtun123 \
-            -dname "CN=NyxTun, OU=VPN, O=NyxTun, L=Internet, S=Net, C=US"
+          mkdir -p ~/.nyxtun-keystore
+          KS_PATH="$HOME/.nyxtun-keystore/nyxtun.jks"
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KS_PATH"
+          elif [ ! -f "$KS_PATH" ]; then
+            keytool -genkeypair -v \
+              -keystore "$KS_PATH" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -alias nyxtun \
+              -storepass nyxtun123 -keypass nyxtun123 \
+              -dname "CN=NyxTun, OU=VPN, O=NyxTun, L=Internet, S=Net, C=US"
+          fi
 
           ZIPALIGN="$ANDROID_HOME/build-tools/35.0.0/zipalign"
           APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
 
           "$ZIPALIGN" -v -p 4 "$UNSIGNED_APK" /tmp/aligned.apk
           "$APKSIGNER" sign \
-            --ks /tmp/nyxtun.jks \
+            --ks "$KS_PATH" \
             --ks-key-alias nyxtun \
             --ks-pass pass:nyxtun123 \
             --key-pass pass:nyxtun123 \
@@ -194,6 +208,23 @@ jobs:
         run: |
           npm run build
           npx tauri ios init --ci
+          cargo build --manifest-path src-tauri/Cargo.toml --target aarch64-apple-ios --release --features tauri/custom-protocol
+
+          mkdir -p src-tauri/gen/apple/Externals/arm64/release
+          mkdir -p src-tauri/gen/apple/Externals/arm64/Release
+          cp src-tauri/target/aarch64-apple-ios/release/libnyxtun_lib.a src-tauri/gen/apple/Externals/arm64/release/
+          cp src-tauri/target/aarch64-apple-ios/release/libnyxtun_lib.a src-tauri/gen/apple/Externals/arm64/Release/
+
+          # Remove Tauri's cli-options-server script phase so xcodebuild runs standalone without code signing
+          python3 - <<'EOF'
+          from pathlib import Path
+          import re
+          yml = Path("src-tauri/gen/apple/project.yml")
+          txt = yml.read_text()
+          txt = re.sub(r"\n\s*- script:.*?Build Rust Code.*?(?=\n\s*-\s|\n\S|\Z)", "", txt, flags=re.S)
+          yml.write_text(txt)
+          EOF
+          (cd src-tauri/gen/apple && xcodegen generate)
 
           XCODEPROJ=$(find src-tauri/gen/apple -maxdepth 2 -name "*.xcodeproj" | head -n 1)
           SCHEME=$(xcodebuild -list -project "$XCODEPROJ" | awk '/Schemes:/{flag=1;next} flag && NF{print $1; exit}')
