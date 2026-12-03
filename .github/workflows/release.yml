@@ -92,7 +92,7 @@ jobs:
           cat <<'XML' > src-tauri/gen/android/app/src/main/res/values/ic_launcher_background.xml
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
-              <color name="ic_launcher_background">#09090b</color>
+              <color name="ic_launcher_background">#0e0d1a</color>
           </resources>
           XML
           python3 - <<'EOF'

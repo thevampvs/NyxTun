@@ -472,13 +472,11 @@ export function App() {
         {/* Header */}
         <div className="flex items-center justify-between border-b border-zinc-800/70 px-4 py-3.5">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-7 w-7 items-center justify-center rounded-md border border-zinc-800 bg-[#0d0d11] overflow-hidden">
-              <svg viewBox="0 0 512 512" className="h-5 w-5">
-                <rect x="108" y="100" width="60" height="312" rx="18" fill="#f4f4f5" />
-                <rect x="344" y="100" width="60" height="312" rx="18" fill="#f4f4f5" />
-                <polygon points="118,124 166,104 394,388 346,408" fill="#10b981" />
-              </svg>
-            </div>
+            <img
+              src="/nyxtun-logo.png"
+              alt="NyxTun"
+              className="h-7 w-7 rounded-md object-cover"
+            />
             <div className="leading-tight">
               <div className="text-[13px] font-semibold text-zinc-100">NyxTun</div>
               <div className="text-[11px] text-zinc-500">sing-box core</div>
