@@ -1,0 +1,124 @@
+## Default Permission
+
+Default permissions for NyxTun mobile VPN plugin
+
+#### This default permission set includes the following:
+
+- `allow-start-vpn`
+- `allow-stop-vpn`
+- `allow-is-vpn-running`
+- `allow-list-installed-apps`
+
+## Permission Table
+
+<table>
+<tr>
+<th>Identifier</th>
+<th>Description</th>
+</tr>
+
+
+<tr>
+<td>
+
+`vpn:allow-is-vpn-running`
+
+</td>
+<td>
+
+Enables the is_vpn_running command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:deny-is-vpn-running`
+
+</td>
+<td>
+
+Denies the is_vpn_running command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:allow-list-installed-apps`
+
+</td>
+<td>
+
+Enables the list_installed_apps command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:deny-list-installed-apps`
+
+</td>
+<td>
+
+Denies the list_installed_apps command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:allow-start-vpn`
+
+</td>
+<td>
+
+Enables the start_vpn command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:deny-start-vpn`
+
+</td>
+<td>
+
+Denies the start_vpn command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:allow-stop-vpn`
+
+</td>
+<td>
+
+Enables the stop_vpn command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:deny-stop-vpn`
+
+</td>
+<td>
+
+Denies the stop_vpn command without any pre-configured scope.
+
+</td>
+</tr>
+</table>

@@ -2286,7 +2286,7 @@ dependencies = [
 
 [[package]]
 name = "nyxtun"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "futures",
@@ -2300,6 +2300,7 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-shell",
  "tauri-plugin-single-instance",
+ "tauri-plugin-vpn",
  "tokio",
  "url",
  "winreg 0.52.0",
@@ -3949,6 +3950,16 @@ dependencies = [
  "tracing",
  "windows-sys 0.61.2",
  "zbus",
+]
+
+[[package]]
+name = "tauri-plugin-vpn"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-plugin",
 ]
 
 [[package]]

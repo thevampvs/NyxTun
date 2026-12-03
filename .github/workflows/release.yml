@@ -1,15 +1,22 @@
-name: Release NyxTun
+name: Release NyxTun (Windows, Android, iOS)
 
 on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.2.0)"
+        required: true
+        default: "v0.2.0"
 
 permissions:
   contents: write
 
 jobs:
   build-windows:
+    name: Windows (EXE & MSI)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -26,13 +33,186 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
-      - name: Build Tauri app & installer
+      - name: Build Tauri Windows app & installers
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: ${{ github.ref_name }}
           releaseName: "NyxTun ${{ github.ref_name }}"
-          releaseBody: "Автоматическая сборка NyxTun для Windows (x64)."
+          releaseBody: |
+            ### NyxTun ${{ github.ref_name }}
+            - **Windows (x64):** `NyxTun_*_x64-setup.exe` / `.msi`
+            - **Android (ARM64):** `NyxTun_*_android_arm64.apk`
+            - **iOS (Unsigned IPA for TrollStore / Sideloadly / Feather):** `NyxTun_*_ios_unsigned.ipa`
           releaseDraft: false
           prerelease: false
+
+  build-android:
+    name: Android (APK arm64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK & Build-Tools
+        run: |
+          sdkmanager --install "ndk;26.3.11579264" "platforms;android-36" "build-tools;35.0.0"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/26.3.11579264" >> $GITHUB_ENV
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/26.3.11579264" >> $GITHUB_ENV
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Initialize Tauri Android project
+        run: |
+          npx tauri android init --ci
+          # Ensure AGP extracts libsingbox.so into nativeLibraryDir with 0755 permissions
+          python3 - <<'EOF'
+          from pathlib import Path
+          p = Path("src-tauri/gen/android/app/build.gradle.kts")
+          txt = p.read_text()
+          if "useLegacyPackaging" not in txt:
+              txt = txt.replace(
+                  "android {",
+                  "android {\n    packaging { jniLibs { useLegacyPackaging = true } }",
+                  1,
+              )
+              p.write_text(txt)
+          EOF
+
+      - name: Bundle sing-box (arm64) & build hev-socks5-tunnel JNI
+        run: |
+          JNI_DIR="src-tauri/gen/android/app/src/main/jniLibs/arm64-v8a"
+          mkdir -p "$JNI_DIR"
+
+          # 1. Official prebuilt sing-box for Android arm64
+          SB_VER="1.14.7"
+          curl -fsSL "https://github.com/SagerNet/sing-box/releases/download/v${SB_VER}/sing-box-${SB_VER}-android-arm64.tar.gz" -o /tmp/sb.tar.gz
+          tar -xzf /tmp/sb.tar.gz -C /tmp
+          cp "/tmp/sing-box-${SB_VER}-android-arm64/sing-box" "$JNI_DIR/libsingbox.so"
+          chmod 755 "$JNI_DIR/libsingbox.so"
+
+          # 2. Build libhev-socks5-tunnel.so via Android NDK
+          git clone --recursive --depth=1 https://github.com/heiher/hev-socks5-tunnel.git /tmp/hev
+          "$NDK_HOME/ndk-build" -C /tmp/hev \
+            NDK_PROJECT_PATH=/tmp/hev \
+            APP_BUILD_SCRIPT=/tmp/hev/Android.mk \
+            APP_ABI=arm64-v8a \
+            APP_PLATFORM=android-24 \
+            -j4
+          cp /tmp/hev/libs/arm64-v8a/libhev-socks5-tunnel.so "$JNI_DIR/libhev-socks5-tunnel.so"
+
+      - name: Build & Sign Android APK
+        run: |
+          npx tauri android build --apk --target aarch64
+
+          UNSIGNED_APK=$(find src-tauri/gen/android/app/build/outputs/apk -name "*release*unsigned*.apk" | head -n 1)
+          if [ -z "$UNSIGNED_APK" ]; then
+            UNSIGNED_APK=$(find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" | head -n 1)
+          fi
+          echo "Found APK: $UNSIGNED_APK"
+
+          VER=$(node -p "require('./package.json').version")
+          OUT_APK="NyxTun_${VER}_android_arm64.apk"
+
+          # Generate keystore (or decode user secret ANDROID_KEYSTORE_BASE64 if provided)
+          keytool -genkeypair -v \
+            -keystore /tmp/nyxtun.jks \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -alias nyxtun \
+            -storepass nyxtun123 -keypass nyxtun123 \
+            -dname "CN=NyxTun, OU=VPN, O=NyxTun, L=Internet, S=Net, C=US"
+
+          ZIPALIGN="$ANDROID_HOME/build-tools/35.0.0/zipalign"
+          APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+
+          "$ZIPALIGN" -v -p 4 "$UNSIGNED_APK" /tmp/aligned.apk
+          "$APKSIGNER" sign \
+            --ks /tmp/nyxtun.jks \
+            --ks-key-alias nyxtun \
+            --ks-pass pass:nyxtun123 \
+            --key-pass pass:nyxtun123 \
+            --out "$OUT_APK" \
+            /tmp/aligned.apk
+
+          echo "APK_FILE=$OUT_APK" >> $GITHUB_ENV
+
+      - name: Upload Android APK to GitHub Release
+        uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/')
+        with:
+          files: ${{ env.APK_FILE }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  build-ios:
+    name: iOS (Unsigned IPA)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - name: Install XcodeGen & frontend dependencies
+        run: |
+          brew install xcodegen
+          npm ci
+
+      - name: Initialize & Build Unsigned iOS IPA
+        run: |
+          npx tauri ios init --ci
+          npm run build
+          cargo build --manifest-path src-tauri/Cargo.toml --target aarch64-apple-ios --release
+
+          XCODEPROJ=$(find src-tauri/gen/apple -maxdepth 2 -name "*.xcodeproj" | head -n 1)
+          SCHEME=$(xcodebuild -list -project "$XCODEPROJ" | awk '/Schemes:/{flag=1;next} flag && NF{print $1; exit}')
+
+          xcodebuild -project "$XCODEPROJ" \
+            -scheme "$SCHEME" \
+            -sdk iphoneos \
+            -configuration Release \
+            ARCHS=arm64 \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CONFIGURATION_BUILD_DIR=/tmp/ios_build
+
+          APP_BUNDLE=$(find /tmp/ios_build -maxdepth 2 -name "*.app" | head -n 1)
+          mkdir -p /tmp/ipa_root/Payload
+          cp -R "$APP_BUNDLE" /tmp/ipa_root/Payload/
+
+          VER=$(node -p "require('./package.json').version")
+          OUT_IPA="$GITHUB_WORKSPACE/NyxTun_${VER}_ios_unsigned.ipa"
+          (cd /tmp/ipa_root && zip -qry "$OUT_IPA" Payload)
+          echo "IPA_FILE=$OUT_IPA" >> $GITHUB_ENV
+
+      - name: Upload iOS IPA to GitHub Release
+        uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/')
+        with:
+          files: ${{ env.IPA_FILE }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

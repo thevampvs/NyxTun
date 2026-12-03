@@ -10,6 +10,8 @@ pub fn generate_singbox_config(
     clash_secret: &str,
     settings: &AppSettings,
 ) -> Value {
+    let is_mobile = cfg!(any(target_os = "android", target_os = "ios"));
+
     let mut tags: Vec<String> = nodes.iter().map(|n| n.tag.clone()).collect();
     if tags.is_empty() {
         tags.push("direct".to_string());
@@ -46,7 +48,7 @@ pub fn generate_singbox_config(
         "listen_port": mixed_port
     })];
 
-    if mode == ProxyMode::Tun {
+    if !is_mobile && mode == ProxyMode::Tun {
         let stack = match settings.tun_stack.as_str() {
             "gvisor" | "mixed" | "system" => settings.tun_stack.as_str(),
             _ => "system",
@@ -71,6 +73,21 @@ pub fn generate_singbox_config(
     let dns_strategy = match settings.dns_strategy.as_str() {
         "prefer_ipv4" | "ipv4_only" | "prefer_ipv6" | "ipv6_only" => settings.dns_strategy.as_str(),
         _ => "prefer_ipv4",
+    };
+
+    let dns_direct = if is_mobile {
+        // Android/iOS lack /etc/resolv.conf; use direct UDP bootstrap DNS
+        json!({
+            "type": "udp",
+            "tag": "dns-direct",
+            "server": "1.1.1.1",
+            "server_port": 53
+        })
+    } else {
+        json!({
+            "type": "local",
+            "tag": "dns-direct"
+        })
     };
 
     let mut route_rules: Vec<Value> = vec![
@@ -128,7 +145,8 @@ pub fn generate_singbox_config(
     }
 
     let mut final_outbound = "proxy";
-    if !settings.split_apps.is_empty() {
+    // On mobile, per-app split tunneling is enforced by Android VpnService.Builder
+    if !is_mobile && !settings.split_apps.is_empty() {
         match settings.app_split_mode {
             AppSplitMode::Include => {
                 route_rules.push(json!({
@@ -169,10 +187,7 @@ pub fn generate_singbox_config(
                     "path": "/dns-query",
                     "detour": "proxy"
                 },
-                {
-                    "type": "local",
-                    "tag": "dns-direct"
-                }
+                dns_direct
             ],
             "final": "dns-remote",
             "strategy": dns_strategy,
@@ -183,7 +198,7 @@ pub fn generate_singbox_config(
         "route": {
             "rules": route_rules,
             "final": final_outbound,
-            "auto_detect_interface": true,
+            "auto_detect_interface": !is_mobile,
             "default_domain_resolver": "dns-direct"
         }
     })

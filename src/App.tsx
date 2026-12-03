@@ -15,6 +15,7 @@ import {
   Power,
   RefreshCw,
   Search,
+  Server,
   Settings,
   Shield,
   ShieldAlert,
@@ -87,6 +88,7 @@ export function App() {
   const [tunAdminPrompt, setTunAdminPrompt] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showConnections, setShowConnections] = useState(false);
+  const [mobileTab, setMobileTab] = useState<"home" | "servers">("home");
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [traffic, setTraffic] = useState<TrafficStats | null>(null);
   const [ipInfo, setIpInfo] = useState<IpInfo | null>(null);
@@ -175,7 +177,8 @@ export function App() {
 
   const handleToggleConnect = async () => {
     setErrorBanner(null);
-    if (!status.connected && status.mode === "tun" && !status.is_admin) {
+    const isMob = status.platform === "android" || status.platform === "ios";
+    if (!isMob && !status.connected && status.mode === "tun" && !status.is_admin) {
       setTunAdminPrompt(true);
       return;
     }
@@ -386,6 +389,7 @@ export function App() {
   });
 
   const lang = normalizeLang(settings.language);
+  const isMobilePlatform = status.platform === "android" || status.platform === "ios";
   const theme = settings.theme;
   const hasBgImage = Boolean(theme?.bg_image?.trim());
   const surfaceAlpha = hasBgImage ? (theme?.panel_opacity ?? 88) / 100 : 1;
@@ -401,7 +405,7 @@ export function App() {
 
   return (
     <div
-      className="relative flex h-screen w-screen overflow-hidden text-zinc-200"
+      className="relative flex flex-col md:flex-row h-screen w-screen overflow-hidden text-zinc-200 pt-safe"
       style={{ backgroundColor: theme?.bg_color || "#09090b" }}
     >
       {/* Custom Background Image Layer */}
@@ -421,9 +425,11 @@ export function App() {
         </>
       )}
 
-      {/* Left Sidebar */}
+      {/* Left Sidebar (Home view on mobile) */}
       <aside
-        className="relative z-10 flex w-76 shrink-0 flex-col border-r border-zinc-800/80 backdrop-blur-md"
+        className={`relative z-10 w-full md:w-76 flex-1 md:flex-initial shrink-0 flex-col md:border-r border-zinc-800/80 backdrop-blur-md overflow-hidden ${
+          mobileTab === "home" ? "flex" : "hidden md:flex"
+        }`}
         style={{ backgroundColor: hexToRgba(theme?.surface_color || "#101013", surfaceAlpha) }}
       >
         {/* Header */}
@@ -510,31 +516,33 @@ export function App() {
             </div>
           </button>
 
-          {/* Mode Switcher */}
-          <div className="grid grid-cols-2 rounded-lg bg-zinc-950 p-0.5 border border-zinc-800/90">
-            <button
-              onClick={() => handleModeChange("system_proxy")}
-              className={`flex items-center justify-center gap-1.5 rounded-md py-1.5 text-[12px] font-medium transition cursor-pointer ${
-                status.mode === "system_proxy"
-                  ? "bg-zinc-800 text-zinc-100"
-                  : "text-zinc-500 hover:text-zinc-300"
-              }`}
-            >
-              <Globe className="h-3.5 w-3.5" />
-              System Proxy
-            </button>
-            <button
-              onClick={() => handleModeChange("tun")}
-              className={`flex items-center justify-center gap-1.5 rounded-md py-1.5 text-[12px] font-medium transition cursor-pointer ${
-                status.mode === "tun"
-                  ? "bg-zinc-800 text-zinc-100"
-                  : "text-zinc-500 hover:text-zinc-300"
-              }`}
-            >
-              <ShieldCheck className="h-3.5 w-3.5" />
-              TUN
-            </button>
-          </div>
+          {/* Mode Switcher (Desktop only; Android/iOS use native system VPN) */}
+          {!isMobilePlatform && (
+            <div className="grid grid-cols-2 rounded-lg bg-zinc-950 p-0.5 border border-zinc-800/90">
+              <button
+                onClick={() => handleModeChange("system_proxy")}
+                className={`flex items-center justify-center gap-1.5 rounded-md py-1.5 text-[12px] font-medium transition cursor-pointer ${
+                  status.mode === "system_proxy"
+                    ? "bg-zinc-800 text-zinc-100"
+                    : "text-zinc-500 hover:text-zinc-300"
+                }`}
+              >
+                <Globe className="h-3.5 w-3.5" />
+                System Proxy
+              </button>
+              <button
+                onClick={() => handleModeChange("tun")}
+                className={`flex items-center justify-center gap-1.5 rounded-md py-1.5 text-[12px] font-medium transition cursor-pointer ${
+                  status.mode === "tun"
+                    ? "bg-zinc-800 text-zinc-100"
+                    : "text-zinc-500 hover:text-zinc-300"
+                }`}
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                TUN
+              </button>
+            </div>
+          )}
 
           {/* Live Speed + IP Check */}
           <div className="flex items-center justify-between text-[11px] text-zinc-400">
@@ -696,9 +704,11 @@ export function App() {
         </div>
       </aside>
 
-      {/* Main Content */}
+      {/* Main Content (Servers view on mobile) */}
       <main
-        className="relative z-10 flex flex-1 flex-col overflow-hidden"
+        className={`relative z-10 flex-1 flex-col overflow-hidden ${
+          mobileTab === "servers" ? "flex" : "hidden md:flex"
+        }`}
         style={
           hasBgImage
             ? { backgroundColor: hexToRgba(theme?.bg_color || "#09090b", Math.max(0.2, surfaceAlpha * 0.65)) }
@@ -720,7 +730,7 @@ export function App() {
                 onClick={() => openUrl(updateInfo.download_url)}
                 className="rounded-md bg-emerald-500 px-2.5 py-1 text-[11px] font-semibold text-zinc-950 hover:bg-emerald-400 cursor-pointer"
               >
-                {t(lang, "downloadExe")}
+                {status.platform === "android" ? t(lang, "downloadApk") : t(lang, "downloadExe")}
               </button>
               <button
                 onClick={() => openUrl(updateInfo.release_url)}
@@ -961,11 +971,54 @@ export function App() {
         </div>
       </main>
 
+      {/* Mobile Bottom Navigation Bar */}
+      <nav
+        className="relative z-20 grid grid-cols-4 border-t border-zinc-800/80 md:hidden pb-safe"
+        style={{ backgroundColor: hexToRgba(theme?.surface_color || "#101013", 0.96) }}
+      >
+        <button
+          onClick={() => setMobileTab("home")}
+          className={`flex flex-col items-center justify-center gap-1 py-2.5 text-[10px] font-medium transition ${
+            mobileTab === "home" ? "text-zinc-100" : "text-zinc-500"
+          }`}
+        >
+          <Power className="h-4 w-4" />
+          <span>{t(lang, "navHome")}</span>
+        </button>
+        <button
+          onClick={() => setMobileTab("servers")}
+          className={`flex flex-col items-center justify-center gap-1 py-2.5 text-[10px] font-medium transition ${
+            mobileTab === "servers" ? "text-zinc-100" : "text-zinc-500"
+          }`}
+        >
+          <Server className="h-4 w-4" />
+          <span>
+            {t(lang, "navServers")} ({nodes.length})
+          </span>
+        </button>
+        <button
+          onClick={() => status.connected && setShowConnections(true)}
+          disabled={!status.connected}
+          className="flex flex-col items-center justify-center gap-1 py-2.5 text-[10px] font-medium text-zinc-500 disabled:opacity-40"
+        >
+          <Activity className="h-4 w-4" />
+          <span>{t(lang, "connections")}</span>
+        </button>
+        <button
+          onClick={() => setShowSettings(true)}
+          className="flex flex-col items-center justify-center gap-1 py-2.5 text-[10px] font-medium text-zinc-500"
+        >
+          <Settings className="h-4 w-4" />
+          <span>{t(lang, "settings")}</span>
+        </button>
+      </nav>
+
       {/* Settings Modal */}
       {showSettings && (
         <SettingsModal
           settings={settings}
           mode={status.mode}
+          platform={status.platform}
           onClose={() => setShowSettings(false)}
           onSave={handleSaveSettings}
           onProfileImported={applyInitialState}

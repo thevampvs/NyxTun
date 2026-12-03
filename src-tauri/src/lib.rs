@@ -14,18 +14,28 @@ use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use tauri::menu::{Menu, MenuBuilder, MenuItem, SubmenuBuilder};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use tauri::WindowEvent;
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 use tauri_plugin_deep_link::DeepLinkExt;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use tauri_plugin_shell::process::{CommandChild, CommandEvent};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use tauri_plugin_shell::ShellExt;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+use tauri_plugin_vpn::{StartVpnArgs, VpnPluginExt};
 
 struct RunningCore {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     child: CommandChild,
     mixed_port: u16,
     clash_port: u16,
     clash_secret: String,
+    #[allow(dead_code)]
     mode: ProxyMode,
 }
 
@@ -86,6 +96,7 @@ fn is_admin() -> bool {
     }
 }
 
+#[allow(dead_code)]
 fn strip_ansi(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars().peekable();
@@ -179,23 +190,36 @@ fn cleanup_orphaned_singbox() -> bool {
     }
 }
 
-fn stop_core_sync(state: &AppState) {
-    let was_system_proxy = {
-        let mut core_guard = state.core.lock().unwrap();
-        if let Some(running) = core_guard.take() {
-            let mode = running.mode;
-            let _ = running.child.kill();
-            mode == ProxyMode::SystemProxy
-        } else {
-            false
+fn stop_core_sync(app: Option<&AppHandle>, state: &AppState) {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        let _ = app;
+        let was_system_proxy = {
+            let mut core_guard = state.core.lock().unwrap();
+            if let Some(running) = core_guard.take() {
+                let mode = running.mode;
+                let _ = running.child.kill();
+                mode == ProxyMode::SystemProxy
+            } else {
+                false
+            }
+        };
+        cleanup_orphaned_singbox();
+        if was_system_proxy {
+            let _ = sysproxy::set_system_proxy(false, "127.0.0.1", 10808);
         }
-    };
-    cleanup_orphaned_singbox();
-    if was_system_proxy {
-        let _ = sysproxy::set_system_proxy(false, "127.0.0.1", 10808);
+    }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        let mut core_guard = state.core.lock().unwrap();
+        let _ = core_guard.take();
+        if let Some(a) = app {
+            let _ = a.vpn().stop_vpn();
+        }
     }
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn build_tray_menu(app: &AppHandle, state: &AppState) -> tauri::Result<Menu<tauri::Wry>> {
     let (connected, recent_items) = {
         let core_guard = state.core.lock().unwrap();
@@ -246,20 +270,26 @@ fn build_tray_menu(app: &AppHandle, state: &AppState) -> tauri::Result<Menu<taur
 }
 
 fn refresh_tray(app: &AppHandle) {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     if let Some(tray) = app.tray_by_id("main-tray") {
         let state = app.state::<Arc<AppState>>();
         if let Ok(menu) = build_tray_menu(app, &state) {
             let _ = tray.set_menu(Some(menu));
         }
     }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    let _ = app;
 }
 
 fn show_main_window(app: &AppHandle) {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.unminimize();
         let _ = win.show();
         let _ = win.set_focus();
     }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    let _ = app;
 }
 
 fn parse_deep_link_url(raw: &str) -> Option<DeepLinkPayload> {
@@ -337,6 +367,7 @@ fn current_status_locked(store: &PersistedStore, core: &Option<RunningCore>, err
         connected: core.is_some(),
         mode: store.mode,
         is_admin: is_admin(),
+        platform: std::env::consts::OS.to_string(),
         active_node_id: store.active_node_id.clone(),
         active_node_name,
         clash_port: core.as_ref().map(|c| c.clash_port),
@@ -718,9 +749,10 @@ async fn import_profile(
 }
 
 #[tauri::command]
-fn list_running_apps() -> Vec<String> {
+fn list_running_apps(app: AppHandle) -> Vec<String> {
     #[cfg(target_os = "windows")]
     {
+        let _ = app;
         use std::collections::BTreeSet;
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -767,8 +799,13 @@ fn list_running_apps() -> Vec<String> {
         }
         set.into_iter().collect()
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     {
+        app.vpn().list_installed_apps().unwrap_or_default()
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "android", target_os = "ios")))]
+    {
+        let _ = app;
         Vec::new()
     }
 }
@@ -796,7 +833,7 @@ fn relaunch_as_admin(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result<
             store.mode = ProxyMode::Tun;
             let _ = state.save_store(&store);
         }
-        stop_core_sync(&state);
+        stop_core_sync(Some(&app), &state);
 
         let exe = std::env::current_exe()
             .map_err(|e| format!("Failed to locate executable: {e}"))?;
@@ -893,8 +930,13 @@ async fn check_for_updates() -> Result<Option<UpdateInfo>, String> {
 
     let latest_clean = tag.trim_start_matches('v').to_string();
     if parse_semver_tuple(&latest_clean) > parse_semver_tuple(&current) {
+        let asset_name = if cfg!(target_os = "android") {
+            format!("NyxTun_{latest_clean}_android_arm64.apk")
+        } else {
+            format!("NyxTun_{latest_clean}_x64-setup.exe")
+        };
         let download_url = format!(
-            "https://github.com/thevampvs/NyxTun/releases/download/{tag}/NyxTun_{latest_clean}_x64-setup.exe"
+            "https://github.com/thevampvs/NyxTun/releases/download/{tag}/{asset_name}"
         );
         Ok(Some(UpdateInfo {
             current_version: current,
@@ -932,7 +974,7 @@ async fn set_mode(
 
 async fn connect_internal(app: &AppHandle, state: &Arc<AppState>) -> Result<ConnectionStatus, String> {
     // Stop any previous or orphaned sing-box instance cleanly
-    stop_core_sync(state);
+    stop_core_sync(Some(app), state);
     tokio::time::sleep(std::time::Duration::from_millis(150)).await;
 
     let (nodes, active_tag, active_id, mode, settings) = {
@@ -982,30 +1024,33 @@ async fn connect_internal(app: &AppHandle, state: &Arc<AppState>) -> Result<Conn
     let cfg_path = state.config_path();
     let cfg_json = serde_json::to_string_pretty(&cfg)
         .map_err(|e| format!("Failed to serialize sing-box config: {e}"))?;
-    std::fs::write(&cfg_path, cfg_json)
+    std::fs::write(&cfg_path, &cfg_json)
         .map_err(|e| format!("Failed to write config.json: {e}"))?;
 
-    let sidecar = app
-        .shell()
-        .sidecar("sing-box")
-        .map_err(|e| format!("Failed to locate sing-box sidecar: {e}"))?
-        .args(["run", "-c", cfg_path.to_string_lossy().as_ref()]);
-
-    let (mut rx, child) = sidecar
-        .spawn()
-        .map_err(|e| format!("Failed to launch sing-box: {e}"))?;
-
-    if mode == ProxyMode::SystemProxy {
-        if let Err(e) = sysproxy::set_system_proxy(true, "127.0.0.1", mixed_port) {
-            let _ = child.kill();
-            return Err(e);
-        }
-    }
-
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     {
+        let split_mode_str = match settings.app_split_mode {
+            crate::models::AppSplitMode::All => "all",
+            crate::models::AppSplitMode::Include => "include",
+            crate::models::AppSplitMode::Exclude => "exclude",
+        };
+        let app_mobile = app.clone();
+        let cfg_path_str = cfg_path.to_string_lossy().to_string();
+        let split_apps = settings.split_apps.clone();
+        tokio::task::spawn_blocking(move || {
+            app_mobile.vpn().start_vpn(StartVpnArgs {
+                config_path: cfg_path_str,
+                config_json,
+                mixed_port,
+                split_mode: split_mode_str.to_string(),
+                split_apps,
+            })
+        })
+        .await
+        .map_err(|e| format!("VPN start task failed: {e}"))??;
+
         let mut core_guard = state.core.lock().unwrap();
         *core_guard = Some(RunningCore {
-            child,
             mixed_port,
             clash_port,
             clash_secret: clash_secret.clone(),
@@ -1013,68 +1058,99 @@ async fn connect_internal(app: &AppHandle, state: &Arc<AppState>) -> Result<Conn
         });
     }
 
-    // Monitor startup for immediate fatal errors (e.g. invalid config or missing admin for TUN)
-    let mut startup_err: Option<String> = None;
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(450);
-    loop {
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        if remaining.is_zero() {
-            break;
-        }
-        match tokio::time::timeout(remaining, rx.recv()).await {
-            Ok(Some(CommandEvent::Stderr(line))) => {
-                let s = strip_ansi(&String::from_utf8_lossy(&line)).trim().to_string();
-                if s.contains("FATAL") || s.contains("ERROR") || s.contains("fatal") {
-                    startup_err = Some(s);
-                }
-            }
-            Ok(Some(CommandEvent::Terminated(payload))) => {
-                let msg = startup_err.unwrap_or_else(|| {
-                    format!("sing-box exited unexpectedly (code: {:?})", payload.code)
-                });
-                stop_core_sync(state);
-                refresh_tray(app);
-                return Err(msg);
-            }
-            Ok(Some(_)) => {}
-            Ok(None) => {
-                stop_core_sync(state);
-                refresh_tray(app);
-                return Err(startup_err.unwrap_or_else(|| "sing-box terminated".to_string()));
-            }
-            Err(_) => break,
-        }
-    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        let sidecar = app
+            .shell()
+            .sidecar("sing-box")
+            .map_err(|e| format!("Failed to locate sing-box sidecar: {e}"))?
+            .args(["run", "-c", cfg_path.to_string_lossy().as_ref()]);
 
-    // Continue watching process in background so unexpected exits clean up proxy & UI
-    let app_watch = app.clone();
-    let state_watch = state.clone();
-    tauri::async_runtime::spawn(async move {
-        let mut last_err: Option<String> = None;
-        while let Some(ev) = rx.recv().await {
-            match ev {
-                CommandEvent::Stderr(line) => {
-                    let s = strip_ansi(&String::from_utf8_lossy(&line)).trim().to_string();
-                    if s.contains("FATAL") || s.contains("ERROR") {
-                        last_err = Some(s);
-                    }
-                }
-                CommandEvent::Terminated(_) => {
-                    let was_running = state_watch.core.lock().unwrap().is_some();
-                    if was_running {
-                        stop_core_sync(&state_watch);
-                        refresh_tray(&app_watch);
-                        let store = state_watch.store.lock().unwrap();
-                        let core = state_watch.core.lock().unwrap();
-                        let status = current_status_locked(&store, &core, last_err);
-                        let _ = app_watch.emit("connection-status", &status);
-                    }
-                    break;
-                }
-                _ => {}
+        let (mut rx, child) = sidecar
+            .spawn()
+            .map_err(|e| format!("Failed to launch sing-box: {e}"))?;
+
+        if mode == ProxyMode::SystemProxy {
+            if let Err(e) = sysproxy::set_system_proxy(true, "127.0.0.1", mixed_port) {
+                let _ = child.kill();
+                return Err(e);
             }
         }
-    });
+
+        {
+            let mut core_guard = state.core.lock().unwrap();
+            *core_guard = Some(RunningCore {
+                child,
+                mixed_port,
+                clash_port,
+                clash_secret: clash_secret.clone(),
+                mode,
+            });
+        }
+
+        // Monitor startup for immediate fatal errors (e.g. invalid config or missing admin for TUN)
+        let mut startup_err: Option<String> = None;
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(450);
+        loop {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            match tokio::time::timeout(remaining, rx.recv()).await {
+                Ok(Some(CommandEvent::Stderr(line))) => {
+                    let s = strip_ansi(&String::from_utf8_lossy(&line)).trim().to_string();
+                    if s.contains("FATAL") || s.contains("ERROR") || s.contains("fatal") {
+                        startup_err = Some(s);
+                    }
+                }
+                Ok(Some(CommandEvent::Terminated(payload))) => {
+                    let msg = startup_err.unwrap_or_else(|| {
+                        format!("sing-box exited unexpectedly (code: {:?})", payload.code)
+                    });
+                    stop_core_sync(Some(app), state);
+                    refresh_tray(app);
+                    return Err(msg);
+                }
+                Ok(Some(_)) => {}
+                Ok(None) => {
+                    stop_core_sync(Some(app), state);
+                    refresh_tray(app);
+                    return Err(startup_err.unwrap_or_else(|| "sing-box terminated".to_string()));
+                }
+                Err(_) => break,
+            }
+        }
+
+        // Continue watching process in background so unexpected exits clean up proxy & UI
+        let app_watch = app.clone();
+        let state_watch = state.clone();
+        tauri::async_runtime::spawn(async move {
+            let mut last_err: Option<String> = None;
+            while let Some(ev) = rx.recv().await {
+                match ev {
+                    CommandEvent::Stderr(line) => {
+                        let s = strip_ansi(&String::from_utf8_lossy(&line)).trim().to_string();
+                        if s.contains("FATAL") || s.contains("ERROR") {
+                            last_err = Some(s);
+                        }
+                    }
+                    CommandEvent::Terminated(_) => {
+                        let was_running = state_watch.core.lock().unwrap().is_some();
+                        if was_running {
+                            stop_core_sync(Some(&app_watch), &state_watch);
+                            refresh_tray(&app_watch);
+                            let store = state_watch.store.lock().unwrap();
+                            let core = state_watch.core.lock().unwrap();
+                            let status = current_status_locked(&store, &core, last_err);
+                            let _ = app_watch.emit("connection-status", &status);
+                        }
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+        });
+    }
 
     let _ = clash_api::switch_proxy(clash_port, &clash_secret, &active_tag).await;
 
@@ -1095,7 +1171,7 @@ async fn connect_internal(app: &AppHandle, state: &Arc<AppState>) -> Result<Conn
 }
 
 fn disconnect_internal(app: &AppHandle, state: &Arc<AppState>) -> Result<ConnectionStatus, String> {
-    stop_core_sync(state);
+    stop_core_sync(Some(app), state);
     refresh_tray(app);
     let store = state.store.lock().unwrap();
     let core = state.core.lock().unwrap();
@@ -1197,8 +1273,13 @@ async fn ping_all(state: State<'_, Arc<AppState>>) -> Result<Vec<PingResult>, St
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_vpn::init());
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let builder = builder
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             let urls: Vec<String> = argv
@@ -1211,7 +1292,18 @@ pub fn run() {
                 show_main_window(app);
             }
         }))
-        .plugin(tauri_plugin_deep_link::init())
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let state = window.state::<Arc<AppState>>();
+                let is_connected = state.core.lock().unwrap().is_some();
+                if is_connected {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        });
+
+    let app = builder
         .setup(|app| {
             let data_dir = app
                 .path()
@@ -1227,6 +1319,7 @@ pub fn run() {
             // Clean up any orphaned sing-box process from a previous crash/kill
             cleanup_orphaned_singbox();
 
+            #[allow(unused_variables)]
             let start_minimized = std::env::args().any(|a| a == "--minimized")
                 || loaded_store.settings.start_minimized;
 
@@ -1241,6 +1334,7 @@ pub fn run() {
             });
             app.manage(state.clone());
 
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             if start_minimized {
                 if let Some(win) = app.get_webview_window("main") {
                     let _ = win.hide();
@@ -1255,68 +1349,72 @@ pub fn run() {
                 });
             }
 
-            // Tray setup
-            let menu = build_tray_menu(app.handle(), &state)?;
-            let mut tray_builder = TrayIconBuilder::with_id("main-tray")
-                .menu(&menu)
-                .tooltip("NyxTun")
-                .show_menu_on_left_click(false)
-                .on_menu_event(|app, event| {
-                    let id = event.id().as_ref().to_string();
-                    let state = app.state::<Arc<AppState>>().inner().clone();
-                    if id == "tray_toggle" {
-                        let is_connected = state.core.lock().unwrap().is_some();
-                        let app_handle = app.clone();
-                        tauri::async_runtime::spawn(async move {
-                            if is_connected {
-                                let _ = disconnect_internal(&app_handle, &state);
-                            } else {
-                                let _ = connect_internal(&app_handle, &state).await;
-                            }
-                        });
-                    } else if id == "tray_show" {
-                        show_main_window(app);
-                    } else if id == "tray_quit" {
-                        stop_core_sync(&state);
-                        app.exit(0);
-                    } else if let Some(node_id) = id.strip_prefix("recent:") {
-                        let node_id = node_id.to_string();
-                        let app_handle = app.clone();
-                        tauri::async_runtime::spawn(async move {
-                            let is_connected = state.core.lock().unwrap().is_some();
-                            if is_connected {
-                                let _ = select_node_internal(node_id, &app_handle, &state).await;
-                            } else {
-                                {
-                                    let mut s = state.store.lock().unwrap();
-                                    s.active_node_id = Some(node_id);
-                                    let _ = state.save_store(&s);
-                                }
-                                let _ = connect_internal(&app_handle, &state).await;
-                            }
-                        });
-                    }
-                })
-                .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::Click {
-                        button: MouseButton::Left,
-                        button_state: MouseButtonState::Up,
-                        ..
-                    } = event
-                    {
-                        show_main_window(tray.app_handle());
-                    }
-                });
-
-            if let Some(icon) = app.default_window_icon() {
-                tray_builder = tray_builder.icon(icon.clone());
-            }
-            tray_builder.build(app)?;
-
-            // Deep links on startup & runtime
-            #[cfg(desktop)]
+            // Tray setup (desktop only)
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             {
+                let menu = build_tray_menu(app.handle(), &state)?;
+                let mut tray_builder = TrayIconBuilder::with_id("main-tray")
+                    .menu(&menu)
+                    .tooltip("NyxTun")
+                    .show_menu_on_left_click(false)
+                    .on_menu_event(|app, event| {
+                        let id = event.id().as_ref().to_string();
+                        let state = app.state::<Arc<AppState>>().inner().clone();
+                        if id == "tray_toggle" {
+                            let is_connected = state.core.lock().unwrap().is_some();
+                            let app_handle = app.clone();
+                            tauri::async_runtime::spawn(async move {
+                                if is_connected {
+                                    let _ = disconnect_internal(&app_handle, &state);
+                                } else {
+                                    let _ = connect_internal(&app_handle, &state).await;
+                                }
+                            });
+                        } else if id == "tray_show" {
+                            show_main_window(app);
+                        } else if id == "tray_quit" {
+                            stop_core_sync(Some(app), &state);
+                            app.exit(0);
+                        } else if let Some(node_id) = id.strip_prefix("recent:") {
+                            let node_id = node_id.to_string();
+                            let app_handle = app.clone();
+                            tauri::async_runtime::spawn(async move {
+                                let is_connected = state.core.lock().unwrap().is_some();
+                                if is_connected {
+                                    let _ = select_node_internal(node_id, &app_handle, &state).await;
+                                } else {
+                                    {
+                                        let mut s = state.store.lock().unwrap();
+                                        s.active_node_id = Some(node_id);
+                                        let _ = state.save_store(&s);
+                                    }
+                                    let _ = connect_internal(&app_handle, &state).await;
+                                }
+                            });
+                        }
+                    })
+                    .on_tray_icon_event(|tray, event| {
+                        if let TrayIconEvent::Click {
+                            button: MouseButton::Left,
+                            button_state: MouseButtonState::Up,
+                            ..
+                        } = event
+                        {
+                            show_main_window(tray.app_handle());
+                        }
+                    });
+
+                if let Some(icon) = app.default_window_icon() {
+                    tray_builder = tray_builder.icon(icon.clone());
+                }
+                tray_builder.build(app)?;
+            }
+
+            // Deep links on startup & runtime (both desktop & mobile)
+            {
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
                 let _ = app.deep_link().register_all();
+
                 let handle = app.handle().clone();
                 if let Ok(Some(urls)) = app.deep_link().get_current() {
                     let raw: Vec<String> = urls.into_iter().map(|u| u.to_string()).collect();
@@ -1330,16 +1428,6 @@ pub fn run() {
             }
 
             Ok(())
-        })
-        .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                let state = window.state::<Arc<AppState>>();
-                let is_connected = state.core.lock().unwrap().is_some();
-                if is_connected {
-                    api.prevent_close();
-                    let _ = window.hide();
-                }
-            }
         })
         .invoke_handler(tauri::generate_handler![
             get_initial_state,
@@ -1368,7 +1456,7 @@ pub fn run() {
     app.run(|app_handle, event| {
         if let RunEvent::ExitRequested { .. } | RunEvent::Exit = event {
             let state = app_handle.state::<Arc<AppState>>();
-            stop_core_sync(&state);
+            stop_core_sync(Some(app_handle), &state);
         }
     });
 }

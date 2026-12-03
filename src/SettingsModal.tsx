@@ -68,6 +68,7 @@ const THEME_PRESETS: ThemeConfig[] = [
 interface SettingsModalProps {
   settings: AppSettings;
   mode: ProxyMode;
+  platform?: string;
   onClose: () => void;
   onSave: (next: AppSettings) => Promise<void>;
   onProfileImported: (data: InitialStateDto) => void;
@@ -75,7 +76,8 @@ interface SettingsModalProps {
 
 type TabId = "apps" | "routing" | "network" | "theme" | "backup";
 
-export function SettingsModal({ settings, mode, onClose, onSave, onProfileImported }: SettingsModalProps) {
+export function SettingsModal({ settings, mode, platform, onClose, onSave, onProfileImported }: SettingsModalProps) {
+  const isMobile = platform === "android" || platform === "ios";
   const [draft, setDraft] = useState<AppSettings>(() => ({
     ...settings,
     split_apps: [...settings.split_apps],
@@ -219,7 +221,11 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
   const handleAddManualApp = () => {
     const clean = newAppInput.trim();
     if (!clean) return;
-    const normalized = clean.toLowerCase().endsWith(".exe") ? clean : `${clean}.exe`;
+    const normalized = isMobile
+      ? clean
+      : clean.toLowerCase().endsWith(".exe")
+      ? clean
+      : `${clean}.exe`;
     if (!draft.split_apps.some((a) => a.toLowerCase() === normalized.toLowerCase())) {
       setDraft((prev) => ({ ...prev, split_apps: [...prev.split_apps, normalized] }));
     }
@@ -251,8 +257,8 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
   );
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-4">
-      <div className="flex h-[550px] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-zinc-800 bg-[#101014] shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-2 sm:p-4 pt-safe pb-safe">
+      <div className="flex h-[90vh] sm:h-[550px] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-zinc-800 bg-[#101014] shadow-2xl">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-3.5">
           <div className="flex items-center gap-2 text-[13px] font-semibold text-zinc-100">
@@ -346,7 +352,7 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
         <div className="flex-1 overflow-y-auto p-5 space-y-4 text-[12px]">
           {tab === "apps" && (
             <>
-              {mode !== "tun" && (
+              {!isMobile && mode !== "tun" && (
                 <div className="rounded-lg border border-amber-500/25 bg-amber-500/10 px-3.5 py-2.5 text-[11px] text-amber-200">
                   {t(lang, "tunOnlyNotice")}
                 </div>
@@ -356,7 +362,7 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
                 <label className="mb-2 block text-[11px] font-medium text-zinc-400">
                   {t(lang, "appSplitModeLabel")}
                 </label>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   {(
                     [
                       { id: "all", label: t(lang, "splitAll"), desc: t(lang, "splitAllDesc") },
@@ -392,7 +398,9 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
                         value={newAppInput}
                         onChange={(e) => setNewAppInput(e.target.value)}
                         onKeyDown={(e) => e.key === "Enter" && handleAddManualApp()}
-                        placeholder={t(lang, "processPlaceholder")}
+                        placeholder={
+                          isMobile ? t(lang, "packagePlaceholderAndroid") : t(lang, "processPlaceholder")
+                        }
                         className="flex-1 rounded-md border border-zinc-800 bg-zinc-950 px-3 py-1.5 text-[12px] text-zinc-200 placeholder:text-zinc-600 focus:border-zinc-600 focus:outline-none"
                       />
                       <button
@@ -427,7 +435,7 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
                   <div className="rounded-lg border border-zinc-800 bg-zinc-900/40 p-3">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-medium text-zinc-300">
-                        {t(lang, "runningProcesses")}
+                        {isMobile ? t(lang, "installedAppsAndroid") : t(lang, "runningProcesses")}
                       </span>
                       <button
                         onClick={handleLoadRunningApps}
@@ -448,7 +456,7 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
                           placeholder={t(lang, "processFilter")}
                           className="mt-2.5 w-full rounded-md border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-[12px] text-zinc-200 placeholder:text-zinc-600 focus:border-zinc-600 focus:outline-none"
                         />
-                        <div className="mt-2 grid max-h-40 grid-cols-2 gap-1.5 overflow-y-auto pr-1">
+                        <div className="mt-2 grid max-h-44 grid-cols-1 sm:grid-cols-2 gap-1.5 overflow-y-auto pr-1">
                           {filteredRunning.map((exe) => {
                             const checked = draft.split_apps.some(
                               (a) => a.toLowerCase() === exe.toLowerCase()
@@ -660,35 +668,39 @@ export function SettingsModal({ settings, mode, onClose, onSave, onProfileImport
                 />
               </label>
 
-              <label className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-900/50 p-3.5 cursor-pointer">
-                <div>
-                  <div className="font-medium text-zinc-200">{t(lang, "autostart")}</div>
-                  <div className="text-[11px] text-zinc-500">
-                    {t(lang, "autostartDesc")}
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={draft.autostart}
-                  onChange={(e) => setDraft((p) => ({ ...p, autostart: e.target.checked }))}
-                  className="h-4 w-4 accent-zinc-100"
-                />
-              </label>
+              {!isMobile && (
+                <>
+                  <label className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-900/50 p-3.5 cursor-pointer">
+                    <div>
+                      <div className="font-medium text-zinc-200">{t(lang, "autostart")}</div>
+                      <div className="text-[11px] text-zinc-500">
+                        {t(lang, "autostartDesc")}
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={draft.autostart}
+                      onChange={(e) => setDraft((p) => ({ ...p, autostart: e.target.checked }))}
+                      className="h-4 w-4 accent-zinc-100"
+                    />
+                  </label>
 
-              <label className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-900/50 p-3.5 cursor-pointer">
-                <div>
-                  <div className="font-medium text-zinc-200">{t(lang, "startMinimized")}</div>
-                  <div className="text-[11px] text-zinc-500">
-                    {t(lang, "startMinimizedDesc")}
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={draft.start_minimized}
-                  onChange={(e) => setDraft((p) => ({ ...p, start_minimized: e.target.checked }))}
-                  className="h-4 w-4 accent-zinc-100"
-                />
-              </label>
+                  <label className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-900/50 p-3.5 cursor-pointer">
+                    <div>
+                      <div className="font-medium text-zinc-200">{t(lang, "startMinimized")}</div>
+                      <div className="text-[11px] text-zinc-500">
+                        {t(lang, "startMinimizedDesc")}
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={draft.start_minimized}
+                      onChange={(e) => setDraft((p) => ({ ...p, start_minimized: e.target.checked }))}
+                      className="h-4 w-4 accent-zinc-100"
+                    />
+                  </label>
+                </>
+              )}
             </div>
           )}
 

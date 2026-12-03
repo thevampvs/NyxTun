@@ -1,0 +1,2 @@
+-keep class hev.htproxy.TProxyService { *; }
+-keep class com.nyxtun.plugin.vpn.** { *; }

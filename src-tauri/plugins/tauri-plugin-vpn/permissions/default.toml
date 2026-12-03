@@ -1,0 +1,10 @@
+"$schema" = "schemas/schema.json"
+
+[default]
+description = "Default permissions for NyxTun mobile VPN plugin"
+permissions = [
+    "allow-start-vpn",
+    "allow-stop-vpn",
+    "allow-is-vpn-running",
+    "allow-list-installed-apps"
+]

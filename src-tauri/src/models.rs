@@ -180,6 +180,7 @@ pub struct ConnectionStatus {
     pub connected: bool,
     pub mode: ProxyMode,
     pub is_admin: bool,
+    pub platform: String,
     pub active_node_id: Option<String>,
     pub active_node_name: Option<String>,
     pub clash_port: Option<u16>,

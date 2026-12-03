@@ -61,6 +61,7 @@ export interface ConnectionStatus {
   connected: boolean;
   mode: ProxyMode;
   is_admin: boolean;
+  platform?: string;
   active_node_id: string | null;
   active_node_name: string | null;
   clash_port: number | null;
