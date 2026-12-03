@@ -64,13 +64,17 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - uses: android-actions/setup-android@v3
-
-      - name: Install Android NDK & Build-Tools
+      - name: Configure pre-installed Android SDK & install NDK
         run: |
-          sdkmanager --install "ndk;26.3.11579264" "platforms;android-36" "build-tools;35.0.0"
-          echo "NDK_HOME=$ANDROID_HOME/ndk/26.3.11579264" >> $GITHUB_ENV
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/26.3.11579264" >> $GITHUB_ENV
+          SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK_DIR" >> $GITHUB_ENV
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> $GITHUB_ENV
+          SDKMANAGER=$(find "$SDK_DIR/cmdline-tools" -name "sdkmanager" | head -n 1)
+          echo "Using sdkmanager: $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" --install "ndk;26.3.11579264" "platforms;android-36" "build-tools;35.0.0"
+          echo "NDK_HOME=$SDK_DIR/ndk/26.3.11579264" >> $GITHUB_ENV
+          echo "ANDROID_NDK_HOME=$SDK_DIR/ndk/26.3.11579264" >> $GITHUB_ENV
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -82,7 +86,6 @@ jobs:
       - name: Initialize Tauri Android project
         run: |
           npx tauri android init --ci
-          # Ensure AGP extracts libsingbox.so into nativeLibraryDir with 0755 permissions
           python3 - <<'EOF'
           from pathlib import Path
           p = Path("src-tauri/gen/android/app/build.gradle.kts")
@@ -101,14 +104,12 @@ jobs:
           JNI_DIR="src-tauri/gen/android/app/src/main/jniLibs/arm64-v8a"
           mkdir -p "$JNI_DIR"
 
-          # 1. Official prebuilt sing-box for Android arm64
           SB_VER="1.14.7"
           curl -fsSL "https://github.com/SagerNet/sing-box/releases/download/v${SB_VER}/sing-box-${SB_VER}-android-arm64.tar.gz" -o /tmp/sb.tar.gz
           tar -xzf /tmp/sb.tar.gz -C /tmp
           cp "/tmp/sing-box-${SB_VER}-android-arm64/sing-box" "$JNI_DIR/libsingbox.so"
           chmod 755 "$JNI_DIR/libsingbox.so"
 
-          # 2. Build libhev-socks5-tunnel.so via Android NDK
           git clone --recursive --depth=1 https://github.com/heiher/hev-socks5-tunnel.git /tmp/hev
           "$NDK_HOME/ndk-build" -C /tmp/hev \
             NDK_PROJECT_PATH=/tmp/hev \
@@ -131,7 +132,6 @@ jobs:
           VER=$(node -p "require('./package.json').version")
           OUT_APK="NyxTun_${VER}_android_arm64.apk"
 
-          # Generate keystore (or decode user secret ANDROID_KEYSTORE_BASE64 if provided)
           keytool -genkeypair -v \
             -keystore /tmp/nyxtun.jks \
             -keyalg RSA -keysize 2048 -validity 10000 \
@@ -183,16 +183,16 @@ jobs:
 
       - name: Initialize & Build Unsigned iOS IPA
         run: |
-          npx tauri ios init --ci
           npm run build
-          cargo build --manifest-path src-tauri/Cargo.toml --target aarch64-apple-ios --release
+          npx tauri ios init --ci
 
           XCODEPROJ=$(find src-tauri/gen/apple -maxdepth 2 -name "*.xcodeproj" | head -n 1)
           SCHEME=$(xcodebuild -list -project "$XCODEPROJ" | awk '/Schemes:/{flag=1;next} flag && NF{print $1; exit}')
+          echo "Using Xcode project: $XCODEPROJ, scheme: $SCHEME"
 
           xcodebuild -project "$XCODEPROJ" \
             -scheme "$SCHEME" \
-            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
             -configuration Release \
             ARCHS=arm64 \
             CODE_SIGN_IDENTITY="" \
