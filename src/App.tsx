@@ -175,6 +175,43 @@ export function App() {
     };
   }, [applyInitialState]);
 
+  const navStateRef = useRef({ showSettings, showConnections, tunAdminPrompt, mobileTab });
+  navStateRef.current = { showSettings, showConnections, tunAdminPrompt, mobileTab };
+
+  useEffect(() => {
+    const onPopState = () => {
+      const cur = navStateRef.current;
+      if (cur.showSettings) {
+        setShowSettings(false);
+      } else if (cur.showConnections) {
+        setShowConnections(false);
+      } else if (cur.tunAdminPrompt) {
+        setTunAdminPrompt(false);
+      } else if (cur.mobileTab === "servers") {
+        setMobileTab("home");
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  const openSettingsModal = () => {
+    window.history.pushState({ nyx: "settings" }, "");
+    setShowSettings(true);
+  };
+
+  const openConnectionsModal = () => {
+    window.history.pushState({ nyx: "connections" }, "");
+    setShowConnections(true);
+  };
+
+  const switchMobileTab = (tab: "home" | "servers") => {
+    if (tab === "servers" && mobileTab !== "servers") {
+      window.history.pushState({ nyx: "servers" }, "");
+    }
+    setMobileTab(tab);
+  };
+
   const handleToggleConnect = async () => {
     setErrorBanner(null);
     const isMob = status.platform === "android" || status.platform === "ios";
@@ -464,7 +501,7 @@ export function App() {
               {status.connected ? "Online" : "Offline"}
             </span>
             <button
-              onClick={() => setShowSettings(true)}
+              onClick={openSettingsModal}
               title={t(lang, "settings")}
               className="rounded-md border border-zinc-800 bg-zinc-900/90 p-1.5 text-zinc-400 hover:border-zinc-700 hover:text-zinc-100 transition cursor-pointer"
             >
@@ -862,7 +899,7 @@ export function App() {
             </button>
 
             <button
-              onClick={() => setShowConnections(true)}
+              onClick={openConnectionsModal}
               disabled={!status.connected}
               title={t(lang, "activeConnections")}
               className="flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-[12px] font-medium text-zinc-300 hover:bg-zinc-800 disabled:opacity-40 transition cursor-pointer"
@@ -981,7 +1018,7 @@ export function App() {
         style={{ backgroundColor: hexToRgba(theme?.surface_color || "#101013", 0.96) }}
       >
         <button
-          onClick={() => setMobileTab("home")}
+          onClick={() => switchMobileTab("home")}
           className={`flex flex-col items-center justify-center gap-1 py-2.5 text-[10px] font-medium transition ${
             mobileTab === "home" ? "text-zinc-100" : "text-zinc-500"
           }`}
@@ -990,7 +1027,7 @@ export function App() {
           <span>{t(lang, "navHome")}</span>
         </button>
         <button
-          onClick={() => setMobileTab("servers")}
+          onClick={() => switchMobileTab("servers")}
           className={`flex flex-col items-center justify-center gap-1 py-2.5 text-[10px] font-medium transition ${
             mobileTab === "servers" ? "text-zinc-100" : "text-zinc-500"
           }`}
@@ -1001,7 +1038,7 @@ export function App() {
           </span>
         </button>
         <button
-          onClick={() => status.connected && setShowConnections(true)}
+          onClick={() => status.connected && openConnectionsModal()}
           disabled={!status.connected}
           className="flex flex-col items-center justify-center gap-1 py-2.5 text-[10px] font-medium text-zinc-500 disabled:opacity-40"
         >
@@ -1009,7 +1046,7 @@ export function App() {
           <span>{t(lang, "connections")}</span>
         </button>
         <button
-          onClick={() => setShowSettings(true)}
+          onClick={openSettingsModal}
           className="flex flex-col items-center justify-center gap-1 py-2.5 text-[10px] font-medium text-zinc-500"
         >
           <Settings className="h-4 w-4" />

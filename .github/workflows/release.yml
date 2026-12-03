@@ -86,6 +86,15 @@ jobs:
       - name: Initialize Tauri Android project
         run: |
           npx tauri android init --ci
+          # Force copy our unified NyxTun icons into Android res & set dark adaptive background
+          cp -r src-tauri/icons/android/mipmap-* src-tauri/gen/android/app/src/main/res/
+          mkdir -p src-tauri/gen/android/app/src/main/res/values
+          cat <<'XML' > src-tauri/gen/android/app/src/main/res/values/ic_launcher_background.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="ic_launcher_background">#09090b</color>
+          </resources>
+          XML
           python3 - <<'EOF'
           from pathlib import Path
           p = Path("src-tauri/gen/android/app/build.gradle.kts")
