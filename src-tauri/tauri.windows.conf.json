@@ -6,6 +6,13 @@
     "resources": {
       "binaries/wintun.dll": "wintun.dll",
       "binaries/WebView2Loader.dll": "WebView2Loader.dll"
+    },
+    "windows": {
+      "nsis": {
+        "installerIcon": "icons/icon.ico",
+        "languages": ["Russian", "English"],
+        "displayLanguageSelector": false
+      }
     }
   }
 }
