@@ -53,7 +53,7 @@ class VpnPlugin: Plugin {
   @objc public func stopVpn(_ invoke: Invoke) {
     NETunnelProviderManager.loadAllFromPreferences { managers, _ in
       managers?.first?.connection.stopVPNTunnel()
-      invoke.resolve([:])
+      invoke.resolve()
     }
   }
 
@@ -66,7 +66,8 @@ class VpnPlugin: Plugin {
   }
 
   @objc public func listInstalledApps(_ invoke: Invoke) {
-    invoke.resolve(["apps": []])
+    let emptyApps: [String] = []
+    invoke.resolve(["apps": emptyApps])
   }
 }
 

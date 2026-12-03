@@ -10,10 +10,7 @@
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
 
-    <application
-        android:extractNativeLibs="true"
-        android:usesCleartextTraffic="true">
-
+    <application>
         <service
             android:name="com.nyxtun.plugin.vpn.NyxTunVpnService"
             android:exported="false"

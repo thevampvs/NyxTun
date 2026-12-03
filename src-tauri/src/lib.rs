@@ -1040,7 +1040,7 @@ async fn connect_internal(app: &AppHandle, state: &Arc<AppState>) -> Result<Conn
         tokio::task::spawn_blocking(move || {
             app_mobile.vpn().start_vpn(StartVpnArgs {
                 config_path: cfg_path_str,
-                config_json,
+                config_json: cfg_json,
                 mixed_port,
                 split_mode: split_mode_str.to_string(),
                 split_apps,
