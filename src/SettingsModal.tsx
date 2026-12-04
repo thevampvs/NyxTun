@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
@@ -99,7 +99,16 @@ export function SettingsModal({ settings, mode, platform, onClose, onSave, onPro
   const [backupMsg, setBackupMsg] = useState<string | null>(null);
   const [themeMsg, setThemeMsg] = useState<string | null>(null);
   const [themePasteText, setThemePasteText] = useState("");
+  const [batteryIgnored, setBatteryIgnored] = useState<boolean>(true);
   const lang = normalizeLang(draft.language);
+
+  useEffect(() => {
+    if (platform === "android") {
+      invoke<boolean>("is_battery_optimization_ignored")
+        .then(setBatteryIgnored)
+        .catch(() => {});
+    }
+  }, [platform]);
 
   const updateTheme = (patch: Partial<ThemeConfig>) => {
     setDraft((prev) => ({ ...prev, theme: { ...prev.theme, ...patch } }));
@@ -675,6 +684,67 @@ export function SettingsModal({ settings, mode, platform, onClose, onSave, onPro
                   className="h-4 w-4 accent-zinc-100"
                 />
               </label>
+
+              {isMobile && (
+                <div className="space-y-3 pt-1">
+                  <div className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-3.5 space-y-2.5">
+                    <label className="flex items-center justify-between cursor-pointer">
+                      <div className="pr-3">
+                        <div className="font-medium text-zinc-200">{t(lang, "showNotification")}</div>
+                        <div className="text-[11px] text-zinc-500">
+                          {t(lang, "showNotificationDesc")}
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={draft.show_notification}
+                        onChange={(e) =>
+                          setDraft((p) => ({ ...p, show_notification: e.target.checked }))
+                        }
+                        className="h-4 w-4 shrink-0 accent-zinc-100"
+                      />
+                    </label>
+                    {platform === "android" && (
+                      <button
+                        onClick={() => invoke("open_notification_settings").catch(() => {})}
+                        className="rounded-md border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-[11px] text-zinc-200 hover:bg-zinc-700 cursor-pointer"
+                      >
+                        {t(lang, "sysNotifSettings")}
+                      </button>
+                    )}
+                  </div>
+
+                  {platform === "android" && (
+                    <div className="flex items-center justify-between gap-3 rounded-lg border border-zinc-800 bg-zinc-900/50 p-3.5">
+                      <div className="min-w-0">
+                        <div className="font-medium text-zinc-200">{t(lang, "batteryOptTitle")}</div>
+                        <div
+                          className={`text-[11px] ${
+                            batteryIgnored ? "text-emerald-400" : "text-amber-300"
+                          }`}
+                        >
+                          {batteryIgnored ? t(lang, "batteryOptOk") : t(lang, "batteryOptWarn")}
+                        </div>
+                      </div>
+                      {!batteryIgnored && (
+                        <button
+                          onClick={async () => {
+                            await invoke("request_battery_optimization").catch(() => {});
+                            setTimeout(() => {
+                              invoke<boolean>("is_battery_optimization_ignored")
+                                .then(setBatteryIgnored)
+                                .catch(() => {});
+                            }, 1500);
+                          }}
+                          className="shrink-0 rounded-md bg-zinc-100 px-3 py-1.5 text-[11px] font-semibold text-zinc-950 hover:bg-white cursor-pointer"
+                        >
+                          {t(lang, "disableBatteryOpt")}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {!isMobile && (
                 <>

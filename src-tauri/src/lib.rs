@@ -376,13 +376,23 @@ fn current_status_locked(store: &PersistedStore, core: &Option<RunningCore>, err
 }
 
 #[tauri::command]
-fn get_initial_state(state: State<'_, Arc<AppState>>) -> InitialStateDto {
+fn get_initial_state(app: AppHandle, state: State<'_, Arc<AppState>>) -> InitialStateDto {
     let store = state.store.lock().unwrap();
     let core = state.core.lock().unwrap();
+    #[allow(unused_mut)]
+    let mut status = current_status_locked(&store, &core, None);
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    if !status.connected {
+        if let Ok(true) = app.vpn().is_vpn_running() {
+            status.connected = true;
+        }
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let _ = app;
     InitialStateDto {
         subscriptions: store.subscriptions.clone(),
         nodes: nodes_to_dtos(&store),
-        status: current_status_locked(&store, &core, None),
+        status,
         settings: store.settings.clone(),
     }
 }
@@ -749,6 +759,45 @@ async fn import_profile(
 }
 
 #[tauri::command]
+fn is_battery_optimization_ignored(app: AppHandle) -> bool {
+    #[cfg(target_os = "android")]
+    {
+        app.vpn().is_battery_optimization_ignored().unwrap_or(true)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        true
+    }
+}
+
+#[tauri::command]
+fn request_battery_optimization(app: AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        app.vpn().request_battery_optimization()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        Ok(())
+    }
+}
+
+#[tauri::command]
+fn open_notification_settings(app: AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        app.vpn().open_notification_settings()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        Ok(())
+    }
+}
+
+#[tauri::command]
 fn list_running_apps(app: AppHandle) -> Vec<String> {
     #[cfg(target_os = "windows")]
     {
@@ -1037,6 +1086,8 @@ async fn connect_internal(app: &AppHandle, state: &Arc<AppState>) -> Result<Conn
         let app_mobile = app.clone();
         let cfg_path_str = cfg_path.to_string_lossy().to_string();
         let split_apps = settings.split_apps.clone();
+        let server_name = active_tag.clone();
+        let silent_notification = !settings.show_notification;
         tokio::task::spawn_blocking(move || {
             app_mobile.vpn().start_vpn(StartVpnArgs {
                 config_path: cfg_path_str,
@@ -1044,6 +1095,8 @@ async fn connect_internal(app: &AppHandle, state: &Arc<AppState>) -> Result<Conn
                 mixed_port,
                 split_mode: split_mode_str.to_string(),
                 split_apps,
+                server_name,
+                silent_notification,
             })
         })
         .await
@@ -1337,9 +1390,14 @@ pub fn run() {
             app.manage(state.clone());
 
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
-            if start_minimized {
+            {
                 if let Some(win) = app.get_webview_window("main") {
-                    let _ = win.hide();
+                    if let Some(icon) = app.default_window_icon() {
+                        let _ = win.set_icon(icon.clone());
+                    }
+                    if start_minimized {
+                        let _ = win.hide();
+                    }
                 }
             }
 
@@ -1446,6 +1504,9 @@ pub fn run() {
             export_profile,
             import_profile,
             list_running_apps,
+            is_battery_optimization_ignored,
+            request_battery_optimization,
+            open_notification_settings,
             set_mode,
             connect,
             disconnect,

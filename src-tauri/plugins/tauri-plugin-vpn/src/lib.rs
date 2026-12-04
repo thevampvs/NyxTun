@@ -21,6 +21,13 @@ pub struct StartVpnArgs {
     pub mixed_port: u16,
     pub split_mode: String, // "all" | "include" | "exclude"
     pub split_apps: Vec<String>,
+    pub server_name: String,
+    pub silent_notification: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatteryOptResp {
+    pub ignored: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -100,6 +107,51 @@ impl<R: Runtime> VpnManager<R> {
             Ok(Vec::new())
         }
     }
+
+    pub fn is_battery_optimization_ignored(&self) -> Result<bool, String> {
+        #[cfg(target_os = "android")]
+        {
+            let res: BatteryOptResp = self
+                .handle
+                .run_mobile_plugin("isBatteryOptimizationIgnored", serde_json::json!({}))
+                .map_err(|e| e.to_string())?;
+            Ok(res.ignored)
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            Ok(true)
+        }
+    }
+
+    pub fn request_battery_optimization(&self) -> Result<(), String> {
+        #[cfg(target_os = "android")]
+        {
+            let _: serde_json::Value = self
+                .handle
+                .run_mobile_plugin("requestBatteryOptimization", serde_json::json!({}))
+                .map_err(|e| e.to_string())?;
+            Ok(())
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            Ok(())
+        }
+    }
+
+    pub fn open_notification_settings(&self) -> Result<(), String> {
+        #[cfg(target_os = "android")]
+        {
+            let _: serde_json::Value = self
+                .handle
+                .run_mobile_plugin("openNotificationSettings", serde_json::json!({}))
+                .map_err(|e| e.to_string())?;
+            Ok(())
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            Ok(())
+        }
+    }
 }
 
 pub trait VpnPluginExt<R: Runtime> {
@@ -132,13 +184,31 @@ fn list_installed_apps<R: Runtime>(app: AppHandle<R>) -> Result<Vec<String>, Str
     app.vpn().list_installed_apps()
 }
 
+#[tauri::command]
+fn is_battery_optimization_ignored<R: Runtime>(app: AppHandle<R>) -> Result<bool, String> {
+    app.vpn().is_battery_optimization_ignored()
+}
+
+#[tauri::command]
+fn request_battery_optimization<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
+    app.vpn().request_battery_optimization()
+}
+
+#[tauri::command]
+fn open_notification_settings<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
+    app.vpn().open_notification_settings()
+}
+
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
     Builder::new("vpn")
         .invoke_handler(tauri::generate_handler![
             start_vpn,
             stop_vpn,
             is_vpn_running,
-            list_installed_apps
+            list_installed_apps,
+            is_battery_optimization_ignored,
+            request_battery_optimization,
+            open_notification_settings
         ])
         .setup(|app, api| {
             #[cfg(target_os = "android")]

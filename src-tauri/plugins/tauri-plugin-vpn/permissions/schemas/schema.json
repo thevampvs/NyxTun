@@ -295,6 +295,18 @@
       "type": "string",
       "oneOf": [
         {
+          "description": "Enables the is_battery_optimization_ignored command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-is-battery-optimization-ignored",
+          "markdownDescription": "Enables the is_battery_optimization_ignored command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the is_battery_optimization_ignored command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-is-battery-optimization-ignored",
+          "markdownDescription": "Denies the is_battery_optimization_ignored command without any pre-configured scope."
+        },
+        {
           "description": "Enables the is_vpn_running command without any pre-configured scope.",
           "type": "string",
           "const": "allow-is-vpn-running",
@@ -317,6 +329,30 @@
           "type": "string",
           "const": "deny-list-installed-apps",
           "markdownDescription": "Denies the list_installed_apps command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the open_notification_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-notification-settings",
+          "markdownDescription": "Enables the open_notification_settings command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_notification_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-notification-settings",
+          "markdownDescription": "Denies the open_notification_settings command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the request_battery_optimization command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-request-battery-optimization",
+          "markdownDescription": "Enables the request_battery_optimization command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the request_battery_optimization command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-request-battery-optimization",
+          "markdownDescription": "Denies the request_battery_optimization command without any pre-configured scope."
         },
         {
           "description": "Enables the start_vpn command without any pre-configured scope.",
@@ -343,10 +379,10 @@
           "markdownDescription": "Denies the stop_vpn command without any pre-configured scope."
         },
         {
-          "description": "Default permissions for NyxTun mobile VPN plugin\n#### This default permission set includes:\n\n- `allow-start-vpn`\n- `allow-stop-vpn`\n- `allow-is-vpn-running`\n- `allow-list-installed-apps`",
+          "description": "Default permissions for NyxTun mobile VPN plugin\n#### This default permission set includes:\n\n- `allow-start-vpn`\n- `allow-stop-vpn`\n- `allow-is-vpn-running`\n- `allow-list-installed-apps`\n- `allow-is-battery-optimization-ignored`\n- `allow-request-battery-optimization`\n- `allow-open-notification-settings`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Default permissions for NyxTun mobile VPN plugin\n#### This default permission set includes:\n\n- `allow-start-vpn`\n- `allow-stop-vpn`\n- `allow-is-vpn-running`\n- `allow-list-installed-apps`"
+          "markdownDescription": "Default permissions for NyxTun mobile VPN plugin\n#### This default permission set includes:\n\n- `allow-start-vpn`\n- `allow-stop-vpn`\n- `allow-is-vpn-running`\n- `allow-list-installed-apps`\n- `allow-is-battery-optimization-ignored`\n- `allow-request-battery-optimization`\n- `allow-open-notification-settings`"
         }
       ]
     }

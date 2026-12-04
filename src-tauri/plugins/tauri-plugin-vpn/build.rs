@@ -3,6 +3,9 @@ const COMMANDS: &[&str] = &[
     "stop_vpn",
     "is_vpn_running",
     "list_installed_apps",
+    "is_battery_optimization_ignored",
+    "request_battery_optimization",
+    "open_notification_settings",
 ];
 
 fn main() {

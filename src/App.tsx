@@ -106,6 +106,7 @@ export function App() {
     auto_connect: false,
     autostart: false,
     start_minimized: false,
+    show_notification: true,
     app_split_mode: "all",
     split_apps: [],
     direct_domains: [],

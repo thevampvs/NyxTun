@@ -8,6 +8,9 @@ Default permissions for NyxTun mobile VPN plugin
 - `allow-stop-vpn`
 - `allow-is-vpn-running`
 - `allow-list-installed-apps`
+- `allow-is-battery-optimization-ignored`
+- `allow-request-battery-optimization`
+- `allow-open-notification-settings`
 
 ## Permission Table
 
@@ -17,6 +20,32 @@ Default permissions for NyxTun mobile VPN plugin
 <th>Description</th>
 </tr>
 
+
+<tr>
+<td>
+
+`vpn:allow-is-battery-optimization-ignored`
+
+</td>
+<td>
+
+Enables the is_battery_optimization_ignored command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:deny-is-battery-optimization-ignored`
+
+</td>
+<td>
+
+Denies the is_battery_optimization_ignored command without any pre-configured scope.
+
+</td>
+</tr>
 
 <tr>
 <td>
@@ -66,6 +95,58 @@ Enables the list_installed_apps command without any pre-configured scope.
 <td>
 
 Denies the list_installed_apps command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:allow-open-notification-settings`
+
+</td>
+<td>
+
+Enables the open_notification_settings command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:deny-open-notification-settings`
+
+</td>
+<td>
+
+Denies the open_notification_settings command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:allow-request-battery-optimization`
+
+</td>
+<td>
+
+Enables the request_battery_optimization command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:deny-request-battery-optimization`
+
+</td>
+<td>
+
+Denies the request_battery_optimization command without any pre-configured scope.
 
 </td>
 </tr>

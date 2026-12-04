@@ -25,6 +25,7 @@ export interface AppSettings {
   auto_connect: boolean;
   autostart: boolean;
   start_minimized: boolean;
+  show_notification: boolean;
   app_split_mode: AppSplitMode;
   split_apps: string[];
   direct_domains: string[];

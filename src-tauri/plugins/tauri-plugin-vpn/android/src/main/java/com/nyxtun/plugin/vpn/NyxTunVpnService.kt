@@ -25,8 +25,11 @@ class NyxTunVpnService : VpnService() {
         const val EXTRA_MIXED_PORT = "mixed_port"
         const val EXTRA_SPLIT_MODE = "split_mode"
         const val EXTRA_SPLIT_APPS = "split_apps"
+        const val EXTRA_SERVER_NAME = "server_name"
+        const val EXTRA_SILENT_NOTIF = "silent_notif"
 
         private const val CHANNEL_ID = "nyxtun_vpn_channel"
+        private const val CHANNEL_SILENT_ID = "nyxtun_vpn_silent"
         private const val NOTIF_ID = 1001
 
         val isRunning = AtomicBoolean(false)
@@ -49,26 +52,48 @@ class NyxTunVpnService : VpnService() {
                 val mixedPort = intent.getIntExtra(EXTRA_MIXED_PORT, 10808)
                 val splitMode = intent.getStringExtra(EXTRA_SPLIT_MODE) ?: "all"
                 val splitApps = intent.getStringArrayListExtra(EXTRA_SPLIT_APPS) ?: arrayListOf()
+                val serverName = intent.getStringExtra(EXTRA_SERVER_NAME) ?: ""
+                val silentNotif = intent.getBooleanExtra(EXTRA_SILENT_NOTIF, false)
 
-                startForegroundWithNotification()
+                startForegroundWithNotification(serverName, silentNotif)
                 Thread {
                     startTunnel(configPath, mixedPort, splitMode, splitApps)
                 }.start()
                 return START_STICKY
             }
         }
-        return START_NOT_STICKY
+        return START_STICKY
     }
 
-    private fun startForegroundWithNotification() {
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Keep VPN tunnel alive in background when user swipes the app from Recents
+        super.onTaskRemoved(rootIntent)
+    }
+
+    private fun startForegroundWithNotification(serverName: String, silentNotif: Boolean) {
         val nm = getSystemService(NotificationManager::class.java)
+        val activeChannelId = if (silentNotif) CHANNEL_SILENT_ID else CHANNEL_ID
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val ch = NotificationChannel(
-                CHANNEL_ID,
-                "NyxTun VPN",
-                NotificationManager.IMPORTANCE_LOW
-            )
-            nm?.createNotificationChannel(ch)
+            if (silentNotif) {
+                val ch = NotificationChannel(
+                    CHANNEL_SILENT_ID,
+                    "NyxTun VPN (Silent)",
+                    NotificationManager.IMPORTANCE_MIN
+                ).apply {
+                    setShowBadge(false)
+                }
+                nm?.createNotificationChannel(ch)
+            } else {
+                val ch = NotificationChannel(
+                    CHANNEL_ID,
+                    "NyxTun VPN",
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    setShowBadge(false)
+                }
+                nm?.createNotificationChannel(ch)
+            }
         }
 
         val stopIntent = Intent(this, NyxTunVpnService::class.java).apply {
@@ -91,14 +116,28 @@ class NyxTunVpnService : VpnService() {
             )
         } else null
 
-        val notif: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
+        val contentText = if (serverName.isNotBlank()) {
+            "Connected • $serverName"
+        } else {
+            "Tunnel active • sing-box"
+        }
+
+        val builder = NotificationCompat.Builder(this, activeChannelId)
             .setContentTitle("NyxTun VPN")
-            .setContentText("Tunnel active • sing-box")
+            .setContentText(contentText)
             .setSmallIcon(android.R.drawable.ic_lock_lock)
             .setOngoing(true)
+            .setSilent(true)
             .setContentIntent(openPending)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Disconnect", stopPending)
-            .build()
+
+        if (silentNotif) {
+            builder.setPriority(NotificationCompat.PRIORITY_MIN)
+        } else {
+            builder.setPriority(NotificationCompat.PRIORITY_LOW)
+        }
+
+        val notif: Notification = builder.build()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
@@ -200,7 +239,6 @@ class NyxTunVpnService : VpnService() {
                     }
                 }
                 else -> {
-                    // Always exclude NyxTun itself so sing-box outbound sockets never loop into TUN
                     builder.addDisallowedApplication(packageName)
                 }
             }
