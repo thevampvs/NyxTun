@@ -8,8 +8,15 @@ struct StartVpnArgs: Decodable {
   let configPath: String
   let configJson: String
   let mixedPort: UInt16
+  let clashPort: UInt16?
+  let clashSecret: String?
   let splitMode: String
   let splitApps: [String]
+}
+
+struct SaveExportArgs: Decodable {
+  let fileName: String
+  let content: String
 }
 
 class VpnPlugin: Plugin {
@@ -62,6 +69,30 @@ class VpnPlugin: Plugin {
       let status = managers?.first?.connection.status
       let running = status == .connected || status == .connecting
       invoke.resolve(["running": running])
+    }
+  }
+
+  @objc public func updateNotification(_ invoke: Invoke) {
+    invoke.resolve()
+  }
+
+  @objc public func saveExportDocument(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(SaveExportArgs.self)
+    let tmpUrl = FileManager.default.temporaryDirectory.appendingPathComponent(args.fileName)
+    try args.content.write(to: tmpUrl, atomically: true, encoding: .utf8)
+    DispatchQueue.main.async {
+      guard let rootVC = UIApplication.shared.connectedScenes
+        .compactMap({ $0 as? UIWindowScene })
+        .flatMap({ $0.windows })
+        .first(where: { $0.isKeyWindow })?.rootViewController
+      else {
+        invoke.resolve(["saved": false])
+        return
+      }
+      let picker = UIDocumentPickerViewController(forExporting: [tmpUrl], asCopy: true)
+      rootVC.present(picker, animated: true) {
+        invoke.resolve(["saved": true])
+      }
     }
   }
 

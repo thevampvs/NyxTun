@@ -1,7 +1,5 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { save } from "@tauri-apps/plugin-dialog";
-import { writeTextFile } from "@tauri-apps/plugin-fs";
 import {
   AppWindow,
   Check,
@@ -129,13 +127,7 @@ export function SettingsModal({ settings, mode, platform, onClose, onSave, onPro
   };
 
   const saveJsonWithPicker = async (defaultName: string, content: string): Promise<boolean> => {
-    const filePath = await save({
-      defaultPath: defaultName,
-      filters: [{ name: "JSON", extensions: ["json"] }],
-    });
-    if (!filePath) return false;
-    await writeTextFile(filePath, content);
-    return true;
+    return await invoke<boolean>("save_export_file", { defaultName, content });
   };
 
   const handleExportTheme = async () => {

@@ -64,10 +64,17 @@ pub fn generate_singbox_config(
         }));
     }
 
-    let dns_server = if settings.remote_dns.trim().is_empty() {
+    let dns_trimmed = settings
+        .remote_dns
+        .trim()
+        .trim_start_matches("https://")
+        .trim_start_matches("http://")
+        .trim_end_matches("/dns-query")
+        .trim_end_matches('/');
+    let dns_server = if dns_trimmed.is_empty() {
         "1.1.1.1"
     } else {
-        settings.remote_dns.trim()
+        dns_trimmed
     };
 
     let dns_strategy = match settings.dns_strategy.as_str() {
@@ -185,6 +192,7 @@ pub fn generate_singbox_config(
                     "server": dns_server,
                     "server_port": 443,
                     "path": "/dns-query",
+                    "domain_resolver": "dns-direct",
                     "detour": "proxy"
                 },
                 dns_direct

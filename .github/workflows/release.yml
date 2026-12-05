@@ -86,17 +86,26 @@ jobs:
       - name: Initialize Tauri Android project
         run: |
           npx tauri android init --ci
-          # Force copy our unified NyxTun icons into Android res & set dark adaptive background
-          cp -r src-tauri/icons/android/mipmap-* src-tauri/gen/android/app/src/main/res/
-          mkdir -p src-tauri/gen/android/app/src/main/res/values
-          cat <<'XML' > src-tauri/gen/android/app/src/main/res/values/ic_launcher_background.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <resources>
-              <color name="ic_launcher_background">#0e0d1a</color>
-          </resources>
-          XML
+          # Force copy our unified NyxTun icons (all densities, adaptive XML & background) into Android res
+          cp -rf src-tauri/icons/android/* src-tauri/gen/android/app/src/main/res/
           python3 - <<'EOF'
+          import json
           from pathlib import Path
+
+          ver = json.loads(Path("package.json").read_text())["version"]
+          parts = [int(x) for x in ver.split("-")[0].split(".")]
+          major, minor, patch = (parts + [0, 0, 0])[:3]
+          vc = major * 1000000 + minor * 1000 + patch
+
+          tp = Path("src-tauri/gen/android/app/tauri.properties")
+          if tp.exists():
+              lines = [l for l in tp.read_text().splitlines() if not l.startswith("tauri.android.versionCode=") and not l.startswith("tauri.android.versionName=")]
+          else:
+              lines = []
+          lines.append(f"tauri.android.versionCode={vc}")
+          lines.append(f"tauri.android.versionName={ver}")
+          tp.write_text("\n".join(lines) + "\n")
+
           p = Path("src-tauri/gen/android/app/build.gradle.kts")
           txt = p.read_text()
           if "useLegacyPackaging" not in txt:
@@ -128,12 +137,6 @@ jobs:
             -j4
           cp /tmp/hev/libs/arm64-v8a/libhev-socks5-tunnel.so "$JNI_DIR/libhev-socks5-tunnel.so"
 
-      - name: Restore or initialize persistent Android keystore
-        uses: actions/cache@v4
-        with:
-          path: ~/.nyxtun-keystore
-          key: nyxtun-apk-keystore-v1
-
       - name: Build & Sign Android APK
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -149,17 +152,11 @@ jobs:
           VER=$(node -p "require('./package.json').version")
           OUT_APK="NyxTun_${VER}_android_arm64.apk"
 
-          mkdir -p ~/.nyxtun-keystore
-          KS_PATH="$HOME/.nyxtun-keystore/nyxtun.jks"
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            KS_PATH="/tmp/nyxtun-ks.p12"
             echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KS_PATH"
-          elif [ ! -f "$KS_PATH" ]; then
-            keytool -genkeypair -v \
-              -keystore "$KS_PATH" \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -alias nyxtun \
-              -storepass nyxtun123 -keypass nyxtun123 \
-              -dname "CN=NyxTun, OU=VPN, O=NyxTun, L=Internet, S=Net, C=US"
+          else
+            KS_PATH="src-tauri/nyxtun-release.p12"
           fi
 
           ZIPALIGN="$ANDROID_HOME/build-tools/35.0.0/zipalign"
@@ -173,6 +170,7 @@ jobs:
             --key-pass pass:nyxtun123 \
             --out "$OUT_APK" \
             /tmp/aligned.apk
+          "$APKSIGNER" verify --verbose "$OUT_APK"
 
           echo "APK_FILE=$OUT_APK" >> $GITHUB_ENV
 

@@ -2,6 +2,8 @@ use crate::models::{ConnectionItem, ConnectionsSnapshot, PingResult, TrafficStat
 use futures::stream::{self, StreamExt};
 use reqwest::Client;
 use serde::Deserialize;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 
@@ -95,10 +97,10 @@ pub async fn ping_batch_tcp(
     stream::iter(items)
         .map(|(node_id, tag, address, port)| async move {
             let start = std::time::Instant::now();
-            let addr = format!("{address}:{port}");
+            let clean_addr = address.trim_start_matches('[').trim_end_matches(']');
             let res = tokio::time::timeout(
                 Duration::from_millis(2000),
-                tokio::net::TcpStream::connect(&addr),
+                tokio::net::TcpStream::connect((clean_addr, port)),
             )
             .await;
             let latency_ms = match res {
@@ -122,7 +124,16 @@ struct TrafficChunk {
     down: u64,
 }
 
-pub async fn stream_traffic_loop(port: u16, secret: String, app: AppHandle) {
+pub async fn stream_traffic_loop(
+    port: u16,
+    secret: String,
+    app: AppHandle,
+    traffic_gen: Arc<AtomicU64>,
+    expected_gen: u64,
+) {
+    if traffic_gen.load(Ordering::Relaxed) != expected_gen {
+        return;
+    }
     let Ok(client) = Client::builder().no_proxy().build() else {
         return;
     };
@@ -139,8 +150,14 @@ pub async fn stream_traffic_loop(port: u16, secret: String, app: AppHandle) {
     let mut buf = String::new();
 
     while let Ok(Some(chunk)) = resp.chunk().await {
+        if traffic_gen.load(Ordering::Relaxed) != expected_gen {
+            break;
+        }
         buf.push_str(&String::from_utf8_lossy(&chunk));
         while let Some(pos) = buf.find('\n') {
+            if traffic_gen.load(Ordering::Relaxed) != expected_gen {
+                return;
+            }
             let line = buf[..pos].trim().to_string();
             buf.drain(..=pos);
             if line.is_empty() {

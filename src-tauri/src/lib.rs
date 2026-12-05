@@ -12,6 +12,7 @@ use rand::distributions::Alphanumeric;
 use rand::Rng;
 use std::net::TcpListener;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -19,9 +20,13 @@ use tauri::menu::{Menu, MenuBuilder, MenuItem, SubmenuBuilder};
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-use tauri::WindowEvent;
-use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
+use tauri::{Manager, RunEvent, WindowEvent};
+#[cfg(any(target_os = "android", target_os = "ios"))]
+use tauri::Manager;
+use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_deep_link::DeepLinkExt;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use tauri_plugin_dialog::DialogExt;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -43,6 +48,7 @@ struct AppState {
     store: Mutex<PersistedStore>,
     core: Mutex<Option<RunningCore>>,
     data_dir: PathBuf,
+    traffic_gen: Arc<AtomicU64>,
 }
 
 impl AppState {
@@ -161,6 +167,41 @@ fn push_recent_node(store: &mut PersistedStore, node_id: &str) {
     store.recent_node_ids.truncate(5);
 }
 
+fn deduplicate_all_node_tags(nodes: &mut [crate::models::ServerNode]) {
+    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for node in nodes.iter_mut() {
+        let base = if node.name.trim().is_empty() {
+            node.tag.clone()
+        } else {
+            let clean: String = node
+                .name
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(48)
+                .collect();
+            let t = clean.trim().to_string();
+            if t.is_empty() {
+                node.tag.clone()
+            } else {
+                t
+            }
+        };
+        let count = seen.entry(base.clone()).or_insert(0);
+        *count += 1;
+        let unique_tag = if *count == 1 {
+            base
+        } else {
+            format!("{base} #{}", *count)
+        };
+        if node.tag != unique_tag {
+            node.tag = unique_tag.clone();
+        }
+        if let Some(obj) = node.outbound.as_object_mut() {
+            obj.insert("tag".to_string(), serde_json::Value::String(unique_tag));
+        }
+    }
+}
+
 fn cleanup_orphaned_singbox() -> bool {
     #[cfg(target_os = "windows")]
     {
@@ -191,6 +232,7 @@ fn cleanup_orphaned_singbox() -> bool {
 }
 
 fn stop_core_sync(app: Option<&AppHandle>, state: &AppState) {
+    state.traffic_gen.fetch_add(1, Ordering::SeqCst);
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         let _ = app;
@@ -216,6 +258,61 @@ fn stop_core_sync(app: Option<&AppHandle>, state: &AppState) {
         if let Some(a) = app {
             let _ = a.vpn().stop_vpn();
         }
+    }
+}
+
+fn sync_mobile_vpn_state(app: &AppHandle, state: &Arc<AppState>) {
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        if let Ok(vpn_state) = app.vpn().get_vpn_state() {
+            if vpn_state.running {
+                let clash_port = vpn_state.clash_port.unwrap_or(0);
+                let clash_secret = vpn_state.clash_secret.unwrap_or_default();
+                let mixed_port = vpn_state.mixed_port.unwrap_or(10808);
+
+                let should_spawn_traffic = {
+                    let store = state.store.lock().unwrap();
+                    let mut core_guard = state.core.lock().unwrap();
+                    let need_set = match core_guard.as_ref() {
+                        Some(existing) => existing.clash_port != clash_port && clash_port > 0,
+                        None => true,
+                    };
+                    if need_set {
+                        *core_guard = Some(RunningCore {
+                            mixed_port,
+                            clash_port,
+                            clash_secret: clash_secret.clone(),
+                            mode: store.mode,
+                        });
+                        clash_port > 0
+                    } else {
+                        false
+                    }
+                };
+
+                if should_spawn_traffic {
+                    let gen_val = state.traffic_gen.fetch_add(1, Ordering::SeqCst) + 1;
+                    let app_t = app.clone();
+                    let t_gen = state.traffic_gen.clone();
+                    tauri::async_runtime::spawn(async move {
+                        clash_api::stream_traffic_loop(clash_port, clash_secret, app_t, t_gen, gen_val)
+                            .await;
+                    });
+                }
+            } else {
+                let had_core = {
+                    let mut core_guard = state.core.lock().unwrap();
+                    core_guard.take().is_some()
+                };
+                if had_core {
+                    state.traffic_gen.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+        }
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        let _ = (app, state);
     }
 }
 
@@ -376,24 +473,69 @@ fn current_status_locked(store: &PersistedStore, core: &Option<RunningCore>, err
 }
 
 #[tauri::command]
-fn get_initial_state(app: AppHandle, state: State<'_, Arc<AppState>>) -> InitialStateDto {
+async fn get_initial_state(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result<InitialStateDto, String> {
+    let app_sync = app.clone();
+    let state_sync = state.inner().clone();
+    let _ = tokio::task::spawn_blocking(move || {
+        sync_mobile_vpn_state(&app_sync, &state_sync);
+    })
+    .await;
+
     let store = state.store.lock().unwrap();
     let core = state.core.lock().unwrap();
-    #[allow(unused_mut)]
-    let mut status = current_status_locked(&store, &core, None);
-    #[cfg(any(target_os = "android", target_os = "ios"))]
-    if !status.connected {
-        if let Ok(true) = app.vpn().is_vpn_running() {
-            status.connected = true;
-        }
-    }
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    let _ = app;
-    InitialStateDto {
+    let status = current_status_locked(&store, &core, None);
+    Ok(InitialStateDto {
         subscriptions: store.subscriptions.clone(),
         nodes: nodes_to_dtos(&store),
         status,
         settings: store.settings.clone(),
+    })
+}
+
+#[tauri::command]
+async fn sync_vpn_status(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result<ConnectionStatus, String> {
+    let app_sync = app.clone();
+    let state_sync = state.inner().clone();
+    let _ = tokio::task::spawn_blocking(move || {
+        sync_mobile_vpn_state(&app_sync, &state_sync);
+    })
+    .await;
+
+    let store = state.store.lock().unwrap();
+    let core = state.core.lock().unwrap();
+    let status = current_status_locked(&store, &core, None);
+    Ok(status)
+}
+
+#[tauri::command]
+async fn save_export_file(default_name: String, content: String, app: AppHandle) -> Result<bool, String> {
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        tokio::task::spawn_blocking(move || app.vpn().save_export_document(default_name, content))
+            .await
+            .map_err(|e| format!("Export task failed: {e}"))?
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        let picked = tokio::task::spawn_blocking(move || {
+            app.dialog()
+                .file()
+                .set_file_name(&default_name)
+                .add_filter("JSON", &["json"])
+                .blocking_save_file()
+        })
+        .await
+        .map_err(|e| format!("Dialog task failed: {e}"))?;
+
+        let Some(file_path) = picked else {
+            return Ok(false);
+        };
+        let path = file_path
+            .into_path()
+            .map_err(|e| format!("Invalid file path: {e}"))?;
+        std::fs::write(&path, content.as_bytes())
+            .map_err(|e| format!("Failed to write file: {e}"))?;
+        Ok(true)
     }
 }
 
@@ -401,6 +543,7 @@ fn get_initial_state(app: AppHandle, state: State<'_, Arc<AppState>>) -> Initial
 async fn add_or_update_subscription(
     url: String,
     name: Option<String>,
+    app: AppHandle,
     state: State<'_, Arc<AppState>>,
 ) -> Result<InitialStateDto, String> {
     let clean_url = url.trim().to_string();
@@ -483,19 +626,56 @@ async fn add_or_update_subscription(
         node_count: parsed_nodes.len(),
     };
 
-    let dto = {
+    let was_connected = {
         let mut store = state.store.lock().unwrap();
+        let prev_active_meta = store.active_node_id.as_ref().and_then(|aid| {
+            store
+                .nodes
+                .iter()
+                .find(|n| &n.id == aid && n.subscription_id == sub_id)
+                .map(|n| (n.name.clone(), n.address.clone(), n.port))
+        });
+
         store.subscriptions.retain(|s| s.id != sub_id);
         store.subscriptions.insert(0, sub_info);
         store.nodes.retain(|n| n.subscription_id != sub_id);
         store.nodes.extend(parsed_nodes);
+        deduplicate_all_node_tags(&mut store.nodes);
 
-        if store.active_node_id.is_none() {
+        if let Some((old_name, old_addr, old_port)) = prev_active_meta {
+            let matched = store
+                .nodes
+                .iter()
+                .find(|n| {
+                    n.subscription_id == sub_id
+                        && n.name == old_name
+                        && n.address == old_addr
+                        && n.port == old_port
+                })
+                .or_else(|| {
+                    store
+                        .nodes
+                        .iter()
+                        .find(|n| n.subscription_id == sub_id && n.name == old_name)
+                })
+                .or_else(|| store.nodes.first())
+                .map(|n| n.id.clone());
+            store.active_node_id = matched;
+        } else if store.active_node_id.is_none() {
             if let Some(first) = store.nodes.first() {
                 store.active_node_id = Some(first.id.clone());
             }
         }
         state.save_store(&store)?;
+        state.core.lock().unwrap().is_some()
+    };
+
+    if was_connected {
+        let _ = connect_internal(&app, &state).await;
+    }
+
+    let dto = {
+        let store = state.store.lock().unwrap();
         let core = state.core.lock().unwrap();
         InitialStateDto {
             subscriptions: store.subscriptions.clone(),
@@ -509,45 +689,59 @@ async fn add_or_update_subscription(
 }
 
 #[tauri::command]
-fn import_raw_key(raw_key: String, state: State<'_, Arc<AppState>>) -> Result<InitialStateDto, String> {
+async fn import_raw_key(
+    raw_key: String,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<InitialStateDto, String> {
     let sub_id = "manual_imports".to_string();
     let mut new_nodes = parser::parse_subscription_nodes(&raw_key, &sub_id);
     if new_nodes.is_empty() {
         return Err("Could not parse any valid server URI".to_string());
     }
 
-    let mut store = state.store.lock().unwrap();
-    let offset = store.nodes.len();
-    for (i, n) in new_nodes.iter_mut().enumerate() {
-        n.id = format!("manual_{}_{}", now_unix(), offset + i);
+    let was_connected = {
+        let mut store = state.store.lock().unwrap();
+        let offset = store.nodes.len();
+        for (i, n) in new_nodes.iter_mut().enumerate() {
+            n.id = format!("manual_{}_{}", now_unix(), offset + i);
+        }
+
+        if !store.subscriptions.iter().any(|s| s.id == sub_id) {
+            store.subscriptions.push(SubscriptionInfo {
+                id: sub_id.clone(),
+                name: "Imported Keys".to_string(),
+                url: "local://manual".to_string(),
+                upload_bytes: None,
+                download_bytes: None,
+                total_bytes: None,
+                expire_timestamp: None,
+                updated_at: now_unix(),
+                node_count: 0,
+            });
+        }
+
+        if let Some(first) = new_nodes.first() {
+            store.active_node_id = Some(first.id.clone());
+        }
+        store.nodes.extend(new_nodes);
+        deduplicate_all_node_tags(&mut store.nodes);
+
+        let manual_count = store.nodes.iter().filter(|n| n.subscription_id == sub_id).count();
+        if let Some(sub) = store.subscriptions.iter_mut().find(|s| s.id == sub_id) {
+            sub.node_count = manual_count;
+            sub.updated_at = now_unix();
+        }
+
+        state.save_store(&store)?;
+        state.core.lock().unwrap().is_some()
+    };
+
+    if was_connected {
+        let _ = connect_internal(&app, &state).await;
     }
 
-    if !store.subscriptions.iter().any(|s| s.id == sub_id) {
-        store.subscriptions.push(SubscriptionInfo {
-            id: sub_id.clone(),
-            name: "Imported Keys".to_string(),
-            url: "local://manual".to_string(),
-            upload_bytes: None,
-            download_bytes: None,
-            total_bytes: None,
-            expire_timestamp: None,
-            updated_at: now_unix(),
-            node_count: 0,
-        });
-    }
-
-    if let Some(first) = new_nodes.first() {
-        store.active_node_id = Some(first.id.clone());
-    }
-    store.nodes.extend(new_nodes);
-
-    let manual_count = store.nodes.iter().filter(|n| n.subscription_id == sub_id).count();
-    if let Some(sub) = store.subscriptions.iter_mut().find(|s| s.id == sub_id) {
-        sub.node_count = manual_count;
-        sub.updated_at = now_unix();
-    }
-
-    state.save_store(&store)?;
+    let store = state.store.lock().unwrap();
     let core = state.core.lock().unwrap();
     Ok(InitialStateDto {
         subscriptions: store.subscriptions.clone(),
@@ -558,16 +752,33 @@ fn import_raw_key(raw_key: String, state: State<'_, Arc<AppState>>) -> Result<In
 }
 
 #[tauri::command]
-fn delete_subscription(sub_id: String, state: State<'_, Arc<AppState>>) -> Result<InitialStateDto, String> {
-    let mut store = state.store.lock().unwrap();
-    store.subscriptions.retain(|s| s.id != sub_id);
-    store.nodes.retain(|n| n.subscription_id != sub_id);
-    if let Some(active) = &store.active_node_id {
-        if !store.nodes.iter().any(|n| &n.id == active) {
-            store.active_node_id = store.nodes.first().map(|n| n.id.clone());
+async fn delete_subscription(
+    sub_id: String,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<InitialStateDto, String> {
+    let (was_connected, is_empty) = {
+        let mut store = state.store.lock().unwrap();
+        store.subscriptions.retain(|s| s.id != sub_id);
+        store.nodes.retain(|n| n.subscription_id != sub_id);
+        if let Some(active) = &store.active_node_id {
+            if !store.nodes.iter().any(|n| &n.id == active) {
+                store.active_node_id = store.nodes.first().map(|n| n.id.clone());
+            }
+        }
+        state.save_store(&store)?;
+        (state.core.lock().unwrap().is_some(), store.nodes.is_empty())
+    };
+
+    if was_connected {
+        if is_empty {
+            let _ = disconnect_internal(&app, &state);
+        } else {
+            let _ = connect_internal(&app, &state).await;
         }
     }
-    state.save_store(&store)?;
+
+    let store = state.store.lock().unwrap();
     let core = state.core.lock().unwrap();
     Ok(InitialStateDto {
         subscriptions: store.subscriptions.clone(),
@@ -584,7 +795,7 @@ async fn update_settings(
     state: State<'_, Arc<AppState>>,
 ) -> Result<InitialStateDto, String> {
     let _ = set_windows_autostart(settings.autostart);
-    let need_restart = {
+    let (need_restart, notif_update) = {
         let mut store = state.store.lock().unwrap();
         let old = &store.settings;
         let core_changed = old.mixed_port != settings.mixed_port
@@ -599,14 +810,38 @@ async fn update_settings(
             || old.split_apps != settings.split_apps
             || old.direct_domains != settings.direct_domains
             || old.proxy_domains != settings.proxy_domains;
+        let notif_changed = old.show_notification != settings.show_notification;
+        let silent_notif = !settings.show_notification;
+        let active_name = store
+            .active_node_id
+            .as_ref()
+            .and_then(|id| store.nodes.iter().find(|n| &n.id == id))
+            .map(|n| n.name.clone())
+            .unwrap_or_default();
+
         store.settings = settings;
         state.save_store(&store)?;
-        core_changed && state.core.lock().unwrap().is_some()
+        let is_conn = state.core.lock().unwrap().is_some();
+        (
+            core_changed && is_conn,
+            if !core_changed && notif_changed && is_conn {
+                Some((active_name, silent_notif))
+            } else {
+                None
+            },
+        )
     };
 
     if need_restart {
         disconnect_internal(&app, &state)?;
         connect_internal(&app, &state).await?;
+    } else if let Some((active_name, silent_notif)) = notif_update {
+        #[cfg(target_os = "android")]
+        {
+            let _ = app.vpn().update_notification(active_name, silent_notif);
+        }
+        #[cfg(not(target_os = "android"))]
+        let _ = (active_name, silent_notif);
     }
 
     let store = state.store.lock().unwrap();
@@ -733,8 +968,9 @@ async fn import_profile(
     app: AppHandle,
     state: State<'_, Arc<AppState>>,
 ) -> Result<InitialStateDto, String> {
-    let parsed: PersistedStore =
+    let mut parsed: PersistedStore =
         serde_json::from_str(&json_str).map_err(|e| format!("Invalid backup JSON: {e}"))?;
+    deduplicate_all_node_tags(&mut parsed.nodes);
     let _ = set_windows_autostart(parsed.settings.autostart);
     let was_connected = {
         let mut store = state.store.lock().unwrap();
@@ -1093,6 +1329,8 @@ async fn connect_internal(app: &AppHandle, state: &Arc<AppState>) -> Result<Conn
                 config_path: cfg_path_str,
                 config_json: cfg_json,
                 mixed_port,
+                clash_port,
+                clash_secret: clash_secret.clone(),
                 split_mode: split_mode_str.to_string(),
                 split_apps,
                 server_name,
@@ -1208,10 +1446,13 @@ async fn connect_internal(app: &AppHandle, state: &Arc<AppState>) -> Result<Conn
     let _ = clash_api::switch_proxy(clash_port, &clash_secret, &active_tag).await;
 
     // Stream live traffic speed from Clash API
+    let gen_val = state.traffic_gen.fetch_add(1, Ordering::SeqCst) + 1;
     let app_traffic = app.clone();
     let secret_traffic = clash_secret.clone();
+    let t_gen = state.traffic_gen.clone();
     tauri::async_runtime::spawn(async move {
-        clash_api::stream_traffic_loop(clash_port, secret_traffic, app_traffic).await;
+        clash_api::stream_traffic_loop(clash_port, secret_traffic, app_traffic, t_gen, gen_val)
+            .await;
     });
 
     refresh_tray(app);
@@ -1248,7 +1489,7 @@ async fn select_node_internal(
     app: &AppHandle,
     state: &Arc<AppState>,
 ) -> Result<ConnectionStatus, String> {
-    let (tag, clash_info) = {
+    let (tag, node_name, silent_notif, clash_info) = {
         let mut store = state.store.lock().unwrap();
         let node = store
             .nodes
@@ -1264,11 +1505,19 @@ async fn select_node_internal(
         let info = core
             .as_ref()
             .map(|c| (c.clash_port, c.clash_secret.clone()));
-        (node.tag, info)
+        (node.tag, node.name, !store.settings.show_notification, info)
     };
 
     if let Some((port, secret)) = clash_info {
         clash_api::switch_proxy(port, &secret, &tag).await?;
+        #[cfg(target_os = "android")]
+        {
+            let _ = app.vpn().update_notification(node_name, silent_notif);
+        }
+        #[cfg(not(target_os = "android"))]
+        let _ = (node_name, silent_notif);
+    } else {
+        let _ = (node_name, silent_notif);
     }
 
     refresh_tray(app);
@@ -1366,10 +1615,11 @@ pub fn run() {
                 .unwrap_or_else(|_| std::env::temp_dir().join("NyxTun"));
 
             let store_path = data_dir.join("nyxtun_store.json");
-            let loaded_store: PersistedStore = std::fs::read_to_string(&store_path)
+            let mut loaded_store: PersistedStore = std::fs::read_to_string(&store_path)
                 .ok()
                 .and_then(|s| serde_json::from_str(&s).ok())
                 .unwrap_or_default();
+            deduplicate_all_node_tags(&mut loaded_store.nodes);
 
             // Clean up any orphaned sing-box process from a previous crash/kill
             cleanup_orphaned_singbox();
@@ -1386,6 +1636,7 @@ pub fn run() {
                 store: Mutex::new(loaded_store),
                 core: Mutex::new(None),
                 data_dir,
+                traffic_gen: Arc::new(AtomicU64::new(0)),
             });
             app.manage(state.clone());
 
@@ -1491,6 +1742,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_initial_state,
+            sync_vpn_status,
+            save_export_file,
             add_or_update_subscription,
             import_raw_key,
             delete_subscription,
@@ -1517,9 +1770,12 @@ pub fn run() {
         .expect("error while building tauri application");
 
     app.run(|app_handle, event| {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         if let RunEvent::ExitRequested { .. } | RunEvent::Exit = event {
             let state = app_handle.state::<Arc<AppState>>();
             stop_core_sync(Some(app_handle), &state);
         }
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        let _ = (app_handle, event);
     });
 }

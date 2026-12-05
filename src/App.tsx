@@ -169,10 +169,26 @@ export function App() {
       setDeepLinkPrompt(e.payload);
     });
 
+    const syncVpn = () => {
+      invoke<ConnectionStatus>("sync_vpn_status")
+        .then((next) => {
+          setStatus(next);
+          if (!next.connected) setTraffic(null);
+        })
+        .catch(() => {});
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") syncVpn();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("focus", syncVpn);
+
     return () => {
       unlistenStatus.then((fn) => fn());
       unlistenTraffic.then((fn) => fn());
       unlistenDeepLink.then((fn) => fn());
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", syncVpn);
     };
   }, [applyInitialState]);
 
@@ -201,9 +217,25 @@ export function App() {
     setShowSettings(true);
   };
 
+  const closeSettingsModal = () => {
+    if (window.history.state?.nyx === "settings") {
+      window.history.back();
+    } else {
+      setShowSettings(false);
+    }
+  };
+
   const openConnectionsModal = () => {
     window.history.pushState({ nyx: "connections" }, "");
     setShowConnections(true);
+  };
+
+  const closeConnectionsModal = () => {
+    if (window.history.state?.nyx === "connections") {
+      window.history.back();
+    } else {
+      setShowConnections(false);
+    }
   };
 
   const switchMobileTab = (tab: "home" | "servers") => {
@@ -1059,7 +1091,7 @@ export function App() {
           settings={settings}
           mode={status.mode}
           platform={status.platform}
-          onClose={() => setShowSettings(false)}
+          onClose={closeSettingsModal}
           onSave={handleSaveSettings}
           onProfileImported={applyInitialState}
         />
@@ -1067,7 +1099,7 @@ export function App() {
 
       {/* Connections Monitor Modal */}
       {showConnections && (
-        <ConnectionsModal lang={lang} onClose={() => setShowConnections(false)} />
+        <ConnectionsModal lang={lang} onClose={closeConnectionsModal} />
       )}
 
       {/* TUN Admin Elevation Modal */}

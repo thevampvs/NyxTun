@@ -2,6 +2,8 @@ const COMMANDS: &[&str] = &[
     "start_vpn",
     "stop_vpn",
     "is_vpn_running",
+    "update_notification",
+    "save_export_document",
     "list_installed_apps",
     "is_battery_optimization_ignored",
     "request_battery_optimization",

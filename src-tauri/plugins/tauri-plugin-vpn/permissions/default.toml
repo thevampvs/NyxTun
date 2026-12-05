@@ -6,6 +6,8 @@ permissions = [
     "allow-start-vpn",
     "allow-stop-vpn",
     "allow-is-vpn-running",
+    "allow-update-notification",
+    "allow-save-export-document",
     "allow-list-installed-apps",
     "allow-is-battery-optimization-ignored",
     "allow-request-battery-optimization",

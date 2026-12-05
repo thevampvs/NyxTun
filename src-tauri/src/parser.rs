@@ -133,6 +133,10 @@ fn decode_fragment(url: &Url, fallback: &str) -> String {
         .unwrap_or_else(|| fallback.to_string())
 }
 
+fn clean_host(h: &str) -> String {
+    h.trim_start_matches('[').trim_end_matches(']').to_string()
+}
+
 fn make_id(sub_id: &str, idx: usize, proto: &str, host: &str, port: u16) -> String {
     format!("{sub_id}_{idx}_{proto}_{host}_{port}")
 }
@@ -284,8 +288,8 @@ fn build_tls(params: &HashMap<String, String>, server: &str, default_tls: bool) 
 
 fn parse_vless(uri: &str, sub_id: &str, idx: usize) -> Option<ServerNode> {
     let url = Url::parse(uri).ok()?;
-    let uuid = url.username();
-    let host = url.host_str()?.to_string();
+    let uuid = percent_decode(url.username());
+    let host = clean_host(url.host_str()?);
     let port = url.port().unwrap_or(443);
     if uuid.is_empty() {
         return None;
@@ -330,7 +334,7 @@ fn parse_vless(uri: &str, sub_id: &str, idx: usize) -> Option<ServerNode> {
 fn parse_trojan(uri: &str, sub_id: &str, idx: usize) -> Option<ServerNode> {
     let url = Url::parse(uri).ok()?;
     let password = url.username();
-    let host = url.host_str()?.to_string();
+    let host = clean_host(url.host_str()?);
     let port = url.port().unwrap_or(443);
     if password.is_empty() {
         return None;
@@ -374,7 +378,7 @@ fn parse_vmess(uri: &str, sub_id: &str, idx: usize) -> Option<ServerNode> {
     let json_str = decode_base64_flexible(b64)?;
     let v: Value = serde_json::from_str(&json_str).ok()?;
 
-    let host = v.get("add")?.as_str()?.to_string();
+    let host = clean_host(v.get("add")?.as_str()?);
     let port: u16 = match v.get("port")? {
         Value::Number(n) => n.as_u64()? as u16,
         Value::String(s) => s.parse().ok()?,
@@ -410,16 +414,32 @@ fn parse_vmess(uri: &str, sub_id: &str, idx: usize) -> Option<ServerNode> {
     outbound.insert("security".into(), json!(security));
     outbound.insert("alter_id".into(), json!(aid));
 
-    if v.get("tls").and_then(|s| s.as_str()) == Some("tls") {
+    let tls_enabled = match v.get("tls") {
+        Some(Value::String(s)) => s.eq_ignore_ascii_case("tls") || s == "1" || s.eq_ignore_ascii_case("true"),
+        Some(Value::Bool(b)) => *b,
+        _ => false,
+    };
+    if tls_enabled {
         let sni = v
             .get("sni")
             .and_then(|s| s.as_str())
             .filter(|s| !s.is_empty())
             .unwrap_or(&host);
-        outbound.insert(
-            "tls".into(),
-            json!({ "enabled": true, "server_name": sni }),
-        );
+        let mut tls_obj = Map::new();
+        tls_obj.insert("enabled".into(), json!(true));
+        tls_obj.insert("server_name".into(), json!(sni));
+        let insecure = v
+            .get("allowInsecure")
+            .or_else(|| v.get("insecure"))
+            .map(|x| x == &json!(1) || x == &json!(true) || x.as_str() == Some("1") || x.as_str() == Some("true"))
+            .unwrap_or(false);
+        if insecure {
+            tls_obj.insert("insecure".into(), json!(true));
+        }
+        if let Some(fp) = v.get("fp").and_then(|s| s.as_str()).filter(|s| !s.is_empty()) {
+            tls_obj.insert("utls".into(), json!({ "enabled": true, "fingerprint": fp }));
+        }
+        outbound.insert("tls".into(), Value::Object(tls_obj));
     }
 
     let net = v.get("net").and_then(|s| s.as_str()).unwrap_or("tcp");
@@ -483,18 +503,23 @@ fn parse_ss(uri: &str, sub_id: &str, idx: usize) -> Option<ServerNode> {
     let main_no_query = main_part.split('?').next().unwrap_or(main_part);
 
     let (method, password, host, port) = if let Some((userinfo, hostport)) = main_no_query.split_once('@') {
-        let decoded_ui = decode_base64_flexible(userinfo).unwrap_or_else(|| userinfo.to_string());
-        let (m, p) = decoded_ui.split_once(':')?;
+        let (m, p) = if let Some(decoded_ui) = decode_base64_flexible(userinfo) {
+            let (m, p) = decoded_ui.split_once(':')?;
+            (m.to_string(), p.to_string())
+        } else {
+            let (m, p) = userinfo.split_once(':')?;
+            (percent_decode(m), percent_decode(p))
+        };
         let parsed = Url::parse(&format!("http://{hostport}")).ok()?;
-        let h = parsed.host_str()?.to_string();
+        let h = clean_host(parsed.host_str()?);
         let pt = parsed.port()?;
-        (m.to_string(), p.to_string(), h, pt)
+        (m, p, h, pt)
     } else {
         let decoded = decode_base64_flexible(main_no_query)?;
         let (userinfo, hostport) = decoded.split_once('@')?;
         let (m, p) = userinfo.split_once(':')?;
         let parsed = Url::parse(&format!("http://{hostport}")).ok()?;
-        let h = parsed.host_str()?.to_string();
+        let h = clean_host(parsed.host_str()?);
         let pt = parsed.port()?;
         (m.to_string(), p.to_string(), h, pt)
     };
@@ -536,7 +561,7 @@ fn parse_hy2(uri: &str, sub_id: &str, idx: usize) -> Option<ServerNode> {
     };
     let url = Url::parse(&normalized).ok()?;
     let password = percent_decode(url.username());
-    let host = url.host_str()?.to_string();
+    let host = clean_host(url.host_str()?);
     let port = url.port().unwrap_or(443);
     if password.is_empty() {
         return None;

@@ -7,6 +7,8 @@ Default permissions for NyxTun mobile VPN plugin
 - `allow-start-vpn`
 - `allow-stop-vpn`
 - `allow-is-vpn-running`
+- `allow-update-notification`
+- `allow-save-export-document`
 - `allow-list-installed-apps`
 - `allow-is-battery-optimization-ignored`
 - `allow-request-battery-optimization`
@@ -154,6 +156,32 @@ Denies the request_battery_optimization command without any pre-configured scope
 <tr>
 <td>
 
+`vpn:allow-save-export-document`
+
+</td>
+<td>
+
+Enables the save_export_document command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:deny-save-export-document`
+
+</td>
+<td>
+
+Denies the save_export_document command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `vpn:allow-start-vpn`
 
 </td>
@@ -199,6 +227,32 @@ Enables the stop_vpn command without any pre-configured scope.
 <td>
 
 Denies the stop_vpn command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:allow-update-notification`
+
+</td>
+<td>
+
+Enables the update_notification command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`vpn:deny-update-notification`
+
+</td>
+<td>
+
+Denies the update_notification command without any pre-configured scope.
 
 </td>
 </tr>
