@@ -135,27 +135,29 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
                 val deadline = System.currentTimeMillis() + 5000L
                 while (System.currentTimeMillis() < deadline) {
                     val st = readStatusJson()
-                    val state = st?.optString("state", "")
-                    if (state == "running") {
-                        val ret = JSObject().apply {
-                            put("running", true)
-                            put("mixedPort", st.optInt("mixedPort", args.mixedPort))
-                            put("clashPort", st.optInt("clashPort", args.clashPort))
-                            put("clashSecret", st.optString("clashSecret", args.clashSecret))
+                    if (st != null) {
+                        val state = st.optString("state", "")
+                        if (state == "running") {
+                            val ret = JSObject().apply {
+                                put("running", true)
+                                put("mixedPort", st.optInt("mixedPort", args.mixedPort))
+                                put("clashPort", st.optInt("clashPort", args.clashPort))
+                                put("clashSecret", st.optString("clashSecret", args.clashSecret))
+                            }
+                            invoke.resolve(ret)
+                            return@Thread
                         }
-                        invoke.resolve(ret)
-                        return@Thread
-                    }
-                    if (state == "error" || state == "stopped") {
-                        val err = st.optString("error", "").ifEmpty { "Failed to start VPN service" }
-                        invoke.reject(err)
-                        return@Thread
+                        if (state == "error" || state == "stopped") {
+                            val rawErr = if (!st.isNull("error")) st.optString("error", "") else ""
+                            val err = rawErr.ifEmpty { "Failed to start VPN service" }
+                            invoke.reject(err)
+                            return@Thread
+                        }
                     }
                     Thread.sleep(80)
                 }
                 val st = readStatusJson()
-                val state = st?.optString("state", "")
-                if (state == "running") {
+                if (st != null && st.optString("state", "") == "running") {
                     val ret = JSObject().apply {
                         put("running", true)
                         put("mixedPort", st.optInt("mixedPort", args.mixedPort))
@@ -164,8 +166,8 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
                     }
                     invoke.resolve(ret)
                 } else {
-                    val err = st?.optString("error", "")?.takeIf { it.isNotEmpty() }
-                        ?: "Timed out waiting for Android VPN service"
+                    val rawErr = if (st != null && !st.isNull("error")) st.optString("error", "") else ""
+                    val err = rawErr.ifEmpty { "Timed out waiting for Android VPN service" }
                     invoke.reject(err)
                 }
             }.start()

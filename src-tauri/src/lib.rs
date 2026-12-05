@@ -1324,13 +1324,14 @@ async fn connect_internal(app: &AppHandle, state: &Arc<AppState>) -> Result<Conn
         let split_apps = settings.split_apps.clone();
         let server_name = active_tag.clone();
         let silent_notification = !settings.show_notification;
+        let clash_secret_mobile = clash_secret.clone();
         tokio::task::spawn_blocking(move || {
             app_mobile.vpn().start_vpn(StartVpnArgs {
                 config_path: cfg_path_str,
                 config_json: cfg_json,
                 mixed_port,
                 clash_port,
-                clash_secret: clash_secret.clone(),
+                clash_secret: clash_secret_mobile,
                 split_mode: split_mode_str.to_string(),
                 split_apps,
                 server_name,
