@@ -89,7 +89,12 @@ class VpnPlugin: Plugin {
         invoke.resolve(["saved": false])
         return
       }
-      let picker = UIDocumentPickerViewController(forExporting: [tmpUrl], asCopy: true)
+      let picker: UIDocumentPickerViewController
+      if #available(iOS 14.0, *) {
+        picker = UIDocumentPickerViewController(forExporting: [tmpUrl], asCopy: true)
+      } else {
+        picker = UIDocumentPickerViewController(url: tmpUrl, in: .exportToService)
+      }
       rootVC.present(picker, animated: true) {
         invoke.resolve(["saved": true])
       }
