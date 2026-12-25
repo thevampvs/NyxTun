@@ -477,9 +477,42 @@ fn current_status_locked(store: &PersistedStore, core: &Option<RunningCore>, err
         active_node_id: store.active_node_id.clone(),
         active_node_name,
         active_folder_id: store.active_folder_id.clone(),
+        resolved_node_name: None,
         clash_port: core.as_ref().map(|c| c.clash_port),
         error: err,
     }
+}
+
+async fn resolve_status_with_now(state: &Arc<AppState>, err: Option<String>) -> ConnectionStatus {
+    let (mut status, probe_info) = {
+        let store = state.store.lock().unwrap();
+        let core = state.core.lock().unwrap();
+        let st = current_status_locked(&store, &core, err);
+        let probe = match (core.as_ref(), store.active_node_id.as_deref()) {
+            (Some(c), Some(id)) if id.starts_with("auto:") && c.clash_port > 0 => {
+                Some((c.clash_port, c.clash_secret.clone(), id.to_string()))
+            }
+            _ => None,
+        };
+        (st, probe)
+    };
+
+    if let Some((port, secret, auto_tag)) = probe_info {
+        if let Some(leaf_tag) = clash_api::resolve_active_node_tag(port, &secret, &auto_tag).await {
+            let display_name = {
+                let store = state.store.lock().unwrap();
+                store
+                    .nodes
+                    .iter()
+                    .find(|n| n.tag == leaf_tag)
+                    .map(|n| n.name.clone())
+                    .unwrap_or(leaf_tag)
+            };
+            status.resolved_node_name = Some(display_name);
+        }
+    }
+
+    status
 }
 
 #[tauri::command]
@@ -491,9 +524,8 @@ async fn get_initial_state(app: AppHandle, state: State<'_, Arc<AppState>>) -> R
     })
     .await;
 
+    let status = resolve_status_with_now(state.inner(), None).await;
     let store = state.store.lock().unwrap();
-    let core = state.core.lock().unwrap();
-    let status = current_status_locked(&store, &core, None);
     Ok(InitialStateDto {
         subscriptions: store.subscriptions.clone(),
         nodes: nodes_to_dtos(&store),
@@ -511,10 +543,7 @@ async fn sync_vpn_status(app: AppHandle, state: State<'_, Arc<AppState>>) -> Res
     })
     .await;
 
-    let store = state.store.lock().unwrap();
-    let core = state.core.lock().unwrap();
-    let status = current_status_locked(&store, &core, None);
-    Ok(status)
+    Ok(resolve_status_with_now(state.inner(), None).await)
 }
 
 #[tauri::command]
@@ -819,6 +848,7 @@ async fn update_settings(
             || old.anti_dpi != settings.anti_dpi
             || old.auto_failover != settings.auto_failover
             || old.failover_interval_sec != settings.failover_interval_sec
+            || old.auto_exclude_countries != settings.auto_exclude_countries
             || old.folders != settings.folders
             || old.app_split_mode != settings.app_split_mode
             || old.split_apps != settings.split_apps
@@ -930,8 +960,8 @@ async fn check_external_ip(state: State<'_, Arc<AppState>>) -> Result<IpInfo, St
     };
 
     let mut builder = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(8))
-        .user_agent("NyxTun-IPCheck");
+        .timeout(std::time::Duration::from_secs(9))
+        .user_agent("NyxTun-IPCheck/0.3");
 
     if let Some(port) = mixed_port {
         let proxy = reqwest::Proxy::all(format!("http://127.0.0.1:{port}"))
@@ -942,8 +972,43 @@ async fn check_external_ip(state: State<'_, Arc<AppState>>) -> Result<IpInfo, St
     }
 
     let client = builder.build().map_err(|e| format!("HTTP client error: {e}"))?;
+
+    // 1. Primary HTTPS check (ipwho.is) — cannot be tampered/cached by plaintext ISP proxies
+    #[derive(serde::Deserialize)]
+    struct IpWhoResp {
+        ip: Option<String>,
+        country: Option<String>,
+        country_code: Option<String>,
+        city: Option<String>,
+        success: Option<bool>,
+    }
+
+    if let Ok(resp) = client
+        .get("https://ipwho.is/")
+        .header("Cache-Control", "no-cache")
+        .send()
+        .await
+    {
+        if resp.status().is_success() {
+            if let Ok(data) = resp.json::<IpWhoResp>().await {
+                if data.success.unwrap_or(true) {
+                    if let Some(ip) = data.ip.filter(|s| !s.is_empty()) {
+                        return Ok(IpInfo {
+                            ip,
+                            country: data.country,
+                            country_code: data.country_code,
+                            city: data.city,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Fallback check (ip-api.com)
     let resp = client
         .get("http://ip-api.com/json/?fields=status,country,countryCode,city,query")
+        .header("Cache-Control", "no-cache")
         .send()
         .await
         .map_err(|e| format!("IP check failed: {e}"))?;
@@ -1316,6 +1381,10 @@ fn spawn_failover_watchdog(
                 .is_some()
             {
                 fail_count = 0;
+                if active_tag.starts_with("auto:") {
+                    let st = resolve_status_with_now(&state, None).await;
+                    let _ = app.emit("connection-status", &st);
+                }
                 continue;
             }
 
@@ -1327,42 +1396,57 @@ fn spawn_failover_watchdog(
 
             let candidates: Vec<(String, String)> = {
                 let store = state.store.lock().unwrap();
-                if let Some(folder_id) = store.active_folder_id.as_deref() {
-                    if let Some(folder) = store.settings.folders.iter().find(|f| f.id == folder_id)
-                    {
-                        let list: Vec<(String, String)> = store
-                            .nodes
-                            .iter()
-                            .filter(|n| {
-                                config_gen::node_matches_folder(
-                                    folder,
-                                    n,
-                                    &store.favorite_node_ids,
-                                    &store.settings.folders,
-                                )
-                            })
-                            .map(|n| (n.id.clone(), n.tag.clone()))
-                            .collect();
-                        if !list.is_empty() {
-                            list
-                        } else {
-                            store
+                let excluded: Vec<String> = store
+                    .settings
+                    .auto_exclude_countries
+                    .iter()
+                    .map(|c| c.trim().to_ascii_uppercase())
+                    .filter(|c| !c.is_empty())
+                    .collect();
+
+                let raw_nodes: Vec<&crate::models::ServerNode> =
+                    if let Some(folder_id) = store.active_folder_id.as_deref() {
+                        if let Some(folder) =
+                            store.settings.folders.iter().find(|f| f.id == folder_id)
+                        {
+                            let list: Vec<&crate::models::ServerNode> = store
                                 .nodes
                                 .iter()
-                                .map(|n| (n.id.clone(), n.tag.clone()))
-                                .collect()
+                                .filter(|n| {
+                                    config_gen::node_matches_folder(
+                                        folder,
+                                        n,
+                                        &store.favorite_node_ids,
+                                        &store.settings.folders,
+                                    )
+                                })
+                                .collect();
+                            if !list.is_empty() {
+                                list
+                            } else {
+                                store.nodes.iter().collect()
+                            }
+                        } else {
+                            store.nodes.iter().collect()
                         }
                     } else {
-                        store
-                            .nodes
-                            .iter()
-                            .map(|n| (n.id.clone(), n.tag.clone()))
-                            .collect()
-                    }
+                        store.nodes.iter().collect()
+                    };
+
+                let filtered: Vec<(String, String)> = raw_nodes
+                    .iter()
+                    .filter(|n| {
+                        let c = config_gen::infer_node_country(n);
+                        !c.is_some_and(|code| excluded.iter().any(|ex| ex == &code))
+                    })
+                    .map(|n| (n.id.clone(), n.tag.clone()))
+                    .collect();
+
+                if !filtered.is_empty() {
+                    filtered
                 } else {
-                    store
-                        .nodes
-                        .iter()
+                    raw_nodes
+                        .into_iter()
                         .map(|n| (n.id.clone(), n.tag.clone()))
                         .collect()
                 }
@@ -1649,6 +1733,10 @@ async fn connect_internal(app: &AppHandle, state: &Arc<AppState>) -> Result<Conn
 
     let _ = clash_api::switch_proxy(clash_port, &clash_secret, &active_tag).await;
 
+    if active_tag.starts_with("auto:") {
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+
     // Stream live traffic speed from Clash API
     let gen_val = state.traffic_gen.fetch_add(1, Ordering::SeqCst) + 1;
     let app_traffic = app.clone();
@@ -1672,9 +1760,13 @@ async fn connect_internal(app: &AppHandle, state: &Arc<AppState>) -> Result<Conn
     }
 
     refresh_tray(app);
-    let store = state.store.lock().unwrap();
-    let core = state.core.lock().unwrap();
-    let status = current_status_locked(&store, &core, None);
+    let status = resolve_status_with_now(state, None).await;
+    #[cfg(target_os = "android")]
+    if let Some(ref resolved) = status.resolved_node_name {
+        let _ = app
+            .vpn()
+            .update_notification(format!("{active_label} → {resolved}"), !settings.show_notification);
+    }
     let _ = app.emit("connection-status", &status);
     let _ = (active_id, active_label);
     Ok(status)
@@ -1809,9 +1901,7 @@ async fn select_auto_folder(
     }
 
     refresh_tray(&app);
-    let store = state.store.lock().unwrap();
-    let core = state.core.lock().unwrap();
-    let status = current_status_locked(&store, &core, None);
+    let status = resolve_status_with_now(state.inner(), None).await;
     let _ = app.emit("connection-status", &status);
     Ok(status)
 }

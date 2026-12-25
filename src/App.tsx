@@ -102,6 +102,7 @@ export function App() {
     active_node_id: null,
     active_node_name: null,
     active_folder_id: null,
+    resolved_node_name: null,
     clash_port: null,
     error: null,
   });
@@ -141,6 +142,7 @@ export function App() {
     auto_failover: true,
     failover_interval_sec: 25,
     anti_dpi: true,
+    auto_exclude_countries: ["RU"],
     folders: DEFAULT_FOLDERS,
     app_split_mode: "all",
     split_apps: [],
@@ -163,6 +165,7 @@ export function App() {
     if (data.settings) {
       setSettings({
         ...data.settings,
+        auto_exclude_countries: data.settings.auto_exclude_countries ?? ["RU"],
         folders: data.settings.folders?.length ? data.settings.folders : DEFAULT_FOLDERS,
         theme: { ...THEME_PRESETS[0], ...data.settings.theme },
       });
@@ -274,6 +277,16 @@ export function App() {
     setMobileTab(tab);
   };
 
+  useEffect(() => {
+    if (!status.connected || !status.active_node_id?.startsWith("auto:")) return;
+    const id = setInterval(() => {
+      invoke<ConnectionStatus>("sync_vpn_status")
+        .then((next) => setStatus(next))
+        .catch(() => {});
+    }, 8000);
+    return () => clearInterval(id);
+  }, [status.connected, status.active_node_id]);
+
   const handleToggleConnect = async () => {
     setErrorBanner(null);
     const isMob = status.platform === "android" || status.platform === "ios";
@@ -282,6 +295,7 @@ export function App() {
       return;
     }
     setIsConnecting(true);
+    setIpInfo(null);
     try {
       const next = await invoke<ConnectionStatus>(
         status.connected ? "disconnect" : "connect"
@@ -302,6 +316,7 @@ export function App() {
       return;
     }
     setIsConnecting(true);
+    setIpInfo(null);
     try {
       const next = await invoke<ConnectionStatus>("set_mode", { mode });
       setStatus(next);
@@ -385,6 +400,7 @@ export function App() {
 
   const handleSelectNode = async (nodeId: string) => {
     setErrorBanner(null);
+    setIpInfo(null);
     try {
       const next = await invoke<ConnectionStatus>("select_node", { nodeId });
       setStatus(next);
@@ -395,6 +411,7 @@ export function App() {
 
   const handleSelectAutoFolder = async (folderId: string) => {
     setErrorBanner(null);
+    setIpInfo(null);
     try {
       const next = await invoke<ConnectionStatus>("select_auto_folder", { folderId });
       setStatus(next);
@@ -711,14 +728,18 @@ export function App() {
               </div>
               {isAutoActive && (
                 <div
-                  className="mt-1.5 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                  className="mt-1.5 inline-flex max-w-full items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-semibold"
                   style={{
                     backgroundColor: hexToRgba(accent, 0.16),
                     color: accent,
                   }}
                 >
-                  <Zap className="h-2.5 w-2.5" />
-                  {t(lang, "autoModeActive")}
+                  <Zap className="h-2.5 w-2.5 shrink-0" />
+                  <span className="truncate">
+                    {status.resolved_node_name
+                      ? `${t(lang, "currentlyUsing")}: ${status.resolved_node_name}`
+                      : t(lang, "autoModeActive")}
+                  </span>
                 </div>
               )}
             </div>
@@ -1177,7 +1198,9 @@ export function App() {
                     )}
                   </div>
                   <div className="truncate text-[11px] text-zinc-400">
-                    {t(lang, "bestServerDesc")} ({currentFolderNodeCount} {t(lang, "serversShort")})
+                    {isCurrentFolderAutoActive && status.resolved_node_name
+                      ? `${t(lang, "currentlyUsing")}: ${status.resolved_node_name}`
+                      : `${t(lang, "bestServerDesc")} (${currentFolderNodeCount} ${t(lang, "serversShort")})`}
                   </div>
                 </div>
               </div>
@@ -1410,6 +1433,7 @@ export function App() {
           settings={settings}
           mode={status.mode}
           platform={status.platform}
+          nodes={nodes}
           onClose={closeSettingsModal}
           onSave={handleSaveSettings}
           onProfileImported={applyInitialState}

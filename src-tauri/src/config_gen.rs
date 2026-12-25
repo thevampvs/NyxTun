@@ -56,6 +56,42 @@ pub fn node_matches_folder(
     }
 }
 
+pub fn infer_node_country(node: &ServerNode) -> Option<String> {
+    if let Some(code) = node.country.as_deref() {
+        let up = code.trim().to_ascii_uppercase();
+        if up.len() == 2 && up.chars().all(|c| c.is_ascii_alphabetic()) {
+            return Some(up);
+        }
+    }
+    let name = node.name.to_lowercase();
+    let table: &[(&[&str], &str)] = &[
+        (&["russia", "россия", "moscow", "москва", "spb", "питер", "санкт", "новосиб", "екб", "казан", "ru-", "[ru]", "(ru)"], "RU"),
+        (&["belarus", "беларус", "minsk", "минск"], "BY"),
+        (&["kazakh", "казах", "almaty", "алмат", "astana"], "KZ"),
+        (&["china", "китай", "beijing", "shanghai"], "CN"),
+        (&["iran", "иран"], "IR"),
+        (&["turkey", "турц", "istanbul"], "TR"),
+        (&["germany", "герман", "frankfurt", "berlin"], "DE"),
+        (&["netherlands", "нидерланд", "amsterdam"], "NL"),
+        (&["finland", "финлянд", "helsinki"], "FI"),
+        (&["sweden", "швец", "stockholm"], "SE"),
+        (&["poland", "польш", "warsaw"], "PL"),
+        (&["france", "франц", "paris"], "FR"),
+        (&["united states", "usa", "new york", "dallas", "miami"], "US"),
+        (&["united kingdom", "london", "великобрит"], "GB"),
+        (&["singapore", "сингапур"], "SG"),
+        (&["japan", "япон", "tokyo"], "JP"),
+        (&["hong kong", "гонконг"], "HK"),
+        (&["ukraine", "украин", "kyiv"], "UA"),
+    ];
+    for (kws, code) in table {
+        if kws.iter().any(|k| name.contains(k)) {
+            return Some((*code).to_string());
+        }
+    }
+    None
+}
+
 pub fn folder_node_tags(
     folder: &ServerFolder,
     nodes: &[ServerNode],
@@ -67,6 +103,40 @@ pub fn folder_node_tags(
         .filter(|n| node_matches_folder(folder, n, favorite_node_ids, all_folders))
         .map(|n| n.tag.clone())
         .collect()
+}
+
+pub fn folder_node_tags_for_auto(
+    folder: &ServerFolder,
+    nodes: &[ServerNode],
+    favorite_node_ids: &[String],
+    all_folders: &[ServerFolder],
+    exclude_countries: &[String],
+) -> Vec<String> {
+    let members: Vec<&ServerNode> = nodes
+        .iter()
+        .filter(|n| node_matches_folder(folder, n, favorite_node_ids, all_folders))
+        .collect();
+    if exclude_countries.is_empty() {
+        return members.into_iter().map(|n| n.tag.clone()).collect();
+    }
+    let excluded: Vec<String> = exclude_countries
+        .iter()
+        .map(|c| c.trim().to_ascii_uppercase())
+        .filter(|c| !c.is_empty())
+        .collect();
+    let filtered: Vec<String> = members
+        .iter()
+        .filter(|n| {
+            let country = infer_node_country(n);
+            !country.is_some_and(|c| excluded.iter().any(|ex| ex == &c))
+        })
+        .map(|n| n.tag.clone())
+        .collect();
+    if !filtered.is_empty() {
+        filtered
+    } else {
+        members.into_iter().map(|n| n.tag.clone()).collect()
+    }
 }
 
 pub fn generate_singbox_config(
@@ -88,7 +158,13 @@ pub fn generate_singbox_config(
         if !folder.enabled {
             continue;
         }
-        let members = folder_node_tags(folder, nodes, favorite_node_ids, &settings.folders);
+        let members = folder_node_tags_for_auto(
+            folder,
+            nodes,
+            favorite_node_ids,
+            &settings.folders,
+            &settings.auto_exclude_countries,
+        );
         if members.is_empty() {
             continue;
         }
@@ -311,10 +387,15 @@ pub fn generate_singbox_config(
     }
 
     let mut final_outbound = "proxy";
-    // On mobile, per-app split tunneling is enforced by Android VpnService.Builder
-    if !is_mobile && !settings.split_apps.is_empty() {
+    // On desktop, process_name split tunneling only applies in TUN mode (System Proxy has no process info on mixed-in).
+    if !is_mobile && mode == ProxyMode::Tun && !settings.split_apps.is_empty() {
         match settings.app_split_mode {
             AppSplitMode::Include => {
+                // Always route explicit local proxy inbound (used by Check IP / system proxy) through VPN
+                route_rules.push(json!({
+                    "inbound": ["mixed-in"],
+                    "outbound": "proxy"
+                }));
                 route_rules.push(json!({
                     "process_name": settings.split_apps,
                     "outbound": "proxy"

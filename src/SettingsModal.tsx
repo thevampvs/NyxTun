@@ -37,9 +37,22 @@ import type {
   InitialStateDto,
   ProxyMode,
   ServerFolder,
+  ServerNodeDto,
   ThemeConfig,
   ThemeStylePreset,
 } from "./types";
+
+const COMMON_COUNTRIES = [
+  "RU", "BY", "KZ", "CN", "IR", "TR", "DE", "NL",
+  "US", "GB", "FR", "FI", "SE", "PL", "SG", "JP",
+  "HK", "UA", "CH", "CA", "AT", "CZ", "ES", "IT",
+];
+
+function countryFlag(code: string): string {
+  const up = code.trim().toUpperCase();
+  if (up.length !== 2 || !/^[A-Z]{2}$/.test(up)) return "🌐";
+  return String.fromCodePoint(0x1f1e6 + up.charCodeAt(0) - 65, 0x1f1e6 + up.charCodeAt(1) - 65);
+}
 
 const STYLE_OPTIONS: { id: ThemeStylePreset; label: string }[] = [
   { id: "liquid_glass", label: "Liquid Glass" },
@@ -90,6 +103,7 @@ interface SettingsModalProps {
   settings: AppSettings;
   mode: ProxyMode;
   platform?: string;
+  nodes?: ServerNodeDto[];
   onClose: () => void;
   onSave: (next: AppSettings) => Promise<void>;
   onProfileImported: (data: InitialStateDto) => void;
@@ -97,10 +111,11 @@ interface SettingsModalProps {
 
 type TabId = "apps" | "routing" | "network" | "folders" | "theme" | "backup";
 
-export function SettingsModal({ settings, mode, platform, onClose, onSave, onProfileImported }: SettingsModalProps) {
+export function SettingsModal({ settings, mode, platform, nodes = [], onClose, onSave, onProfileImported }: SettingsModalProps) {
   const isMobile = platform === "android" || platform === "ios";
   const [draft, setDraft] = useState<AppSettings>(() => ({
     ...settings,
+    auto_exclude_countries: [...(settings.auto_exclude_countries ?? ["RU"])],
     folders: settings.folders?.length
       ? settings.folders.map((f) => ({ ...f, node_ids: [...f.node_ids] }))
       : DEFAULT_FOLDERS.map((f) => ({ ...f, node_ids: [] })),
@@ -119,6 +134,42 @@ export function SettingsModal({ settings, mode, platform, onClose, onSave, onPro
 
   const [newFolderName, setNewFolderName] = useState("");
   const [newFolderIcon, setNewFolderIcon] = useState<FolderIconType>("folder");
+  const [newCountryCode, setNewCountryCode] = useState("");
+
+  const availableCountries = Array.from(
+    new Set([
+      ...nodes.map((n) => n.country?.trim().toUpperCase()).filter((c): c is string => Boolean(c && c.length === 2)),
+      ...draft.auto_exclude_countries.map((c) => c.trim().toUpperCase()).filter((c) => c.length === 2),
+      ...COMMON_COUNTRIES,
+    ])
+  );
+
+  const toggleExcludedCountry = (code: string) => {
+    const up = code.trim().toUpperCase();
+    if (up.length !== 2 || !/^[A-Z]{2}$/.test(up)) return;
+    setDraft((p) => {
+      const list = p.auto_exclude_countries ?? [];
+      const exists = list.some((c) => c.toUpperCase() === up);
+      return {
+        ...p,
+        auto_exclude_countries: exists
+          ? list.filter((c) => c.toUpperCase() !== up)
+          : [...list, up],
+      };
+    });
+  };
+
+  const handleAddCountryCode = () => {
+    const up = newCountryCode.trim().toUpperCase();
+    if (up.length !== 2 || !/^[A-Z]{2}$/.test(up)) return;
+    if (!draft.auto_exclude_countries.some((c) => c.toUpperCase() === up)) {
+      setDraft((p) => ({
+        ...p,
+        auto_exclude_countries: [...(p.auto_exclude_countries ?? []), up],
+      }));
+    }
+    setNewCountryCode("");
+  };
 
   const [directText, setDirectText] = useState(settings.direct_domains.join(", "));
   const [proxyText, setProxyText] = useState(settings.proxy_domains.join(", "));
@@ -725,6 +776,54 @@ export function SettingsModal({ settings, mode, platform, onClose, onSave, onPro
             <div className="space-y-4">
               <div className="rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5 text-[11.5px] text-zinc-300">
                 {t(lang, "foldersSettingsDesc")}
+              </div>
+
+              {/* Exclude Countries from Auto / Best Server */}
+              <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3.5 space-y-2.5">
+                <div>
+                  <div className="font-semibold text-white">{t(lang, "autoExcludeCountriesTitle")}</div>
+                  <div className="text-[11px] text-zinc-400">{t(lang, "autoExcludeCountriesDesc")}</div>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {availableCountries.map((code) => {
+                    const excluded = draft.auto_exclude_countries.some((c) => c.toUpperCase() === code);
+                    return (
+                      <button
+                        key={code}
+                        onClick={() => toggleExcludedCountry(code)}
+                        className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition cursor-pointer ${
+                          excluded
+                            ? "border-rose-500/50 bg-rose-500/18 text-rose-200"
+                            : "border-white/10 bg-black/25 text-zinc-300 hover:bg-white/10"
+                        }`}
+                      >
+                        <span>{countryFlag(code)}</span>
+                        <span>{code}</span>
+                        {excluded && <X className="h-3 w-3 text-rose-300" />}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex gap-2 pt-1">
+                  <input
+                    type="text"
+                    maxLength={2}
+                    value={newCountryCode}
+                    onChange={(e) => setNewCountryCode(e.target.value.toUpperCase())}
+                    onKeyDown={(e) => e.key === "Enter" && handleAddCountryCode()}
+                    placeholder={t(lang, "addCountryPlaceholder")}
+                    className="flex-1 rounded-lg border border-white/10 bg-black/30 px-3 py-1.5 font-mono text-[11.5px] text-zinc-100 placeholder:text-zinc-500 focus:border-white/25 focus:outline-none"
+                  />
+                  <button
+                    onClick={handleAddCountryCode}
+                    disabled={newCountryCode.trim().length !== 2}
+                    className="flex items-center gap-1 rounded-lg px-3 py-1.5 text-[11.5px] font-semibold text-zinc-950 disabled:opacity-40 cursor-pointer"
+                    style={{ backgroundColor: accent }}
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    {t(lang, "add")}
+                  </button>
+                </div>
               </div>
 
               {/* Create Custom Folder */}

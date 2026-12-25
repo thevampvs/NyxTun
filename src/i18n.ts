@@ -179,6 +179,10 @@ const ru = {
   createFolder: "Создать",
   folderBuiltIn: "Встроенная",
   folderCustom: "Своя",
+  autoExcludeCountriesTitle: "Игнор стран в автовыборе (Лучший сервер)",
+  autoExcludeCountriesDesc: "Эти страны не будут выбираться в режиме «Лучший сервер» и при автопереключении. Вручную их всё ещё можно выбрать.",
+  addCountryPlaceholder: "Код страны (например: RU, CN, US)...",
+  currentlyUsing: "Сейчас",
 };
 
 export type TranslationKey = keyof typeof ru;
@@ -326,6 +330,10 @@ const en: Record<TranslationKey, string> = {
   createFolder: "Create",
   folderBuiltIn: "Built-in",
   folderCustom: "Custom",
+  autoExcludeCountriesTitle: "Exclude countries from Auto / Best Server",
+  autoExcludeCountriesDesc: "These countries are skipped by Best Server and failover (you can still pick them manually).",
+  addCountryPlaceholder: "Country code (e.g. RU, CN, US)...",
+  currentlyUsing: "Now",
 };
 
 const zh: Record<TranslationKey, string> = {

@@ -48,6 +48,7 @@ export interface AppSettings {
   auto_failover: boolean;
   failover_interval_sec: number;
   anti_dpi: boolean;
+  auto_exclude_countries: string[];
   folders: ServerFolder[];
   app_split_mode: AppSplitMode;
   split_apps: string[];
@@ -89,6 +90,7 @@ export interface ConnectionStatus {
   active_node_id: string | null;
   active_node_name: string | null;
   active_folder_id?: string | null;
+  resolved_node_name?: string | null;
   clash_port: number | null;
   error: string | null;
 }

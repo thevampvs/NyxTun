@@ -158,6 +158,10 @@ fn default_failover_interval() -> u16 {
     25
 }
 
+fn default_auto_exclude_countries() -> Vec<String> {
+    vec!["RU".to_string()]
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
@@ -180,6 +184,8 @@ pub struct AppSettings {
     pub failover_interval_sec: u16,
     #[serde(default = "default_true")]
     pub anti_dpi: bool,
+    #[serde(default = "default_auto_exclude_countries")]
+    pub auto_exclude_countries: Vec<String>,
     #[serde(default = "default_folders")]
     pub folders: Vec<ServerFolder>,
     pub app_split_mode: AppSplitMode,
@@ -208,6 +214,7 @@ impl Default for AppSettings {
             auto_failover: true,
             failover_interval_sec: 25,
             anti_dpi: true,
+            auto_exclude_countries: default_auto_exclude_countries(),
             folders: default_folders(),
             app_split_mode: AppSplitMode::All,
             split_apps: Vec::new(),
@@ -302,6 +309,7 @@ pub struct ConnectionStatus {
     pub active_node_id: Option<String>,
     pub active_node_name: Option<String>,
     pub active_folder_id: Option<String>,
+    pub resolved_node_name: Option<String>,
     pub clash_port: Option<u16>,
     pub error: Option<String>,
 }

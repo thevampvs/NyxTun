@@ -54,6 +54,32 @@ fn encode_path_segment(s: &str) -> String {
     out
 }
 
+#[derive(Deserialize)]
+struct ProxyInfoResponse {
+    now: Option<String>,
+}
+
+pub async fn get_proxy_now(port: u16, secret: &str, group_tag: &str) -> Option<String> {
+    let client = build_local_client(2000).ok()?;
+    let encoded = encode_path_segment(group_tag);
+    let url = format!("http://127.0.0.1:{port}/proxies/{encoded}");
+    let resp = client.get(&url).bearer_auth(secret).send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let info: ProxyInfoResponse = resp.json().await.ok()?;
+    info.now.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+pub async fn resolve_active_node_tag(port: u16, secret: &str, selected_tag: &str) -> Option<String> {
+    let first = get_proxy_now(port, secret, selected_tag).await?;
+    if selected_tag == "proxy" && first.starts_with("auto:") {
+        get_proxy_now(port, secret, &first).await.or(Some(first))
+    } else {
+        Some(first)
+    }
+}
+
 /// Probe a single proxy delay via Clash API, trying Cloudflare 204 first then Google 204.
 pub async fn probe_proxy_delay(port: u16, secret: &str, tag: &str) -> Option<u32> {
     let client = build_local_client(4500).ok()?;
