@@ -1,5 +1,17 @@
 export type ProxyMode = "system_proxy" | "tun";
 export type AppSplitMode = "all" | "include" | "exclude";
+export type ThemeStylePreset = "liquid_glass" | "frosted" | "cyber" | "minimal";
+export type BgEffectType = "aurora" | "waves" | "orbs" | "mesh" | "grid" | "none";
+export type FolderIconType = "globe" | "star" | "zap" | "download" | "signal" | "layers" | "folder";
+
+export interface ServerFolder {
+  id: string;
+  name: string;
+  icon: FolderIconType | string;
+  enabled: boolean;
+  built_in: boolean;
+  node_ids: string[];
+}
 
 export interface ThemeConfig {
   name: string;
@@ -10,6 +22,13 @@ export interface ThemeConfig {
   bg_blur: number;
   bg_dim: number;
   panel_opacity: number;
+  style_preset: ThemeStylePreset | string;
+  bg_effect: BgEffectType | string;
+  effect_speed: number;
+  effect_intensity: number;
+  glass_blur: number;
+  border_glow: boolean;
+  reduce_motion: boolean;
 }
 
 export interface AppSettings {
@@ -26,6 +45,10 @@ export interface AppSettings {
   autostart: boolean;
   start_minimized: boolean;
   show_notification: boolean;
+  auto_failover: boolean;
+  failover_interval_sec: number;
+  anti_dpi: boolean;
+  folders: ServerFolder[];
   app_split_mode: AppSplitMode;
   split_apps: string[];
   direct_domains: string[];
@@ -65,6 +88,7 @@ export interface ConnectionStatus {
   platform?: string;
   active_node_id: string | null;
   active_node_name: string | null;
+  active_folder_id?: string | null;
   clash_port: number | null;
   error: string | null;
 }

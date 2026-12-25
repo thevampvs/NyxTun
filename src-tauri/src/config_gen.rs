@@ -1,8 +1,77 @@
-use crate::models::{AppSettings, AppSplitMode, ProxyMode, ServerNode};
+use crate::models::{AppSettings, AppSplitMode, ProxyMode, ServerFolder, ServerNode};
 use serde_json::{json, Value};
+
+const FAST_KEYWORDS: &[&str] = &[
+    "fast", "turbo", "gaming", "game", "low", "speed", "10g", "быстр", "игр",
+];
+const TORRENT_KEYWORDS: &[&str] = &[
+    "p2p", "torrent", "торрент", "download", "seed", "bt",
+];
+const LTE_KEYWORDS: &[&str] = &[
+    "lte", "4g", "5g", "mobile", "mob", "white", "белы", "мтс", "mts", "мегафон", "билайн",
+    "tele2", "yota", "bypass", "обход", "cdn", "ws", "grpc", "reality",
+];
+
+fn matches_keywords(name_lower: &str, keywords: &[&str]) -> bool {
+    keywords.iter().any(|kw| name_lower.contains(kw))
+}
+
+fn node_matches_special_folder(folder_id: &str, node: &ServerNode, all_folders: &[ServerFolder]) -> bool {
+    if let Some(f) = all_folders.iter().find(|f| f.id == folder_id) {
+        if f.node_ids.iter().any(|id| id == &node.id) {
+            return true;
+        }
+    }
+    let name_lower = node.name.to_ascii_lowercase();
+    match folder_id {
+        "fast" => {
+            node.latency_ms.is_some_and(|ms| ms > 0 && ms < 180)
+                || matches_keywords(&name_lower, FAST_KEYWORDS)
+        }
+        "torrent" => matches_keywords(&name_lower, TORRENT_KEYWORDS),
+        "lte" => matches_keywords(&name_lower, LTE_KEYWORDS),
+        _ => false,
+    }
+}
+
+pub fn node_matches_folder(
+    folder: &ServerFolder,
+    node: &ServerNode,
+    favorite_node_ids: &[String],
+    all_folders: &[ServerFolder],
+) -> bool {
+    match folder.id.as_str() {
+        "all" => true,
+        "favorites" => favorite_node_ids.iter().any(|id| id == &node.id),
+        "fast" | "torrent" | "lte" => node_matches_special_folder(&folder.id, node, all_folders),
+        "other" => {
+            if folder.node_ids.iter().any(|id| id == &node.id) {
+                return true;
+            }
+            !node_matches_special_folder("fast", node, all_folders)
+                && !node_matches_special_folder("torrent", node, all_folders)
+                && !node_matches_special_folder("lte", node, all_folders)
+        }
+        _ => folder.node_ids.iter().any(|id| id == &node.id),
+    }
+}
+
+pub fn folder_node_tags(
+    folder: &ServerFolder,
+    nodes: &[ServerNode],
+    favorite_node_ids: &[String],
+    all_folders: &[ServerFolder],
+) -> Vec<String> {
+    nodes
+        .iter()
+        .filter(|n| node_matches_folder(folder, n, favorite_node_ids, all_folders))
+        .map(|n| n.tag.clone())
+        .collect()
+}
 
 pub fn generate_singbox_config(
     nodes: &[ServerNode],
+    favorite_node_ids: &[String],
     active_tag: Option<&str>,
     mode: ProxyMode,
     mixed_port: u16,
@@ -12,18 +81,44 @@ pub fn generate_singbox_config(
 ) -> Value {
     let is_mobile = cfg!(any(target_os = "android", target_os = "ios"));
 
-    let mut tags: Vec<String> = nodes.iter().map(|n| n.tag.clone()).collect();
-    if tags.is_empty() {
-        tags.push("direct".to_string());
+    // Build per-folder urltest auto-failover groups
+    let mut urltest_outbounds: Vec<Value> = Vec::new();
+    let mut auto_tags: Vec<String> = Vec::new();
+    for folder in &settings.folders {
+        if !folder.enabled {
+            continue;
+        }
+        let members = folder_node_tags(folder, nodes, favorite_node_ids, &settings.folders);
+        if members.is_empty() {
+            continue;
+        }
+        let auto_tag = format!("auto:{}", folder.id);
+        auto_tags.push(auto_tag.clone());
+        urltest_outbounds.push(json!({
+            "type": "urltest",
+            "tag": auto_tag,
+            "outbounds": members,
+            "url": "http://cp.cloudflare.com/generate_204",
+            "interval": "2m",
+            "tolerance": 50,
+            "interrupt_exist_connections": false
+        }));
+    }
+
+    let mut selector_tags: Vec<String> = Vec::with_capacity(auto_tags.len() + nodes.len() + 1);
+    selector_tags.extend(auto_tags.iter().cloned());
+    selector_tags.extend(nodes.iter().map(|n| n.tag.clone()));
+    if selector_tags.is_empty() {
+        selector_tags.push("direct".to_string());
     }
 
     let mut selector = json!({
         "type": "selector",
         "tag": "proxy",
-        "outbounds": tags,
+        "outbounds": selector_tags,
     });
     if let Some(def) = active_tag {
-        if tags.iter().any(|t| t == def) {
+        if selector_tags.iter().any(|t| t == def) {
             selector
                 .as_object_mut()
                 .unwrap()
@@ -31,11 +126,46 @@ pub fn generate_singbox_config(
         }
     }
 
-    let mut outbounds: Vec<Value> = Vec::with_capacity(nodes.len() + 2);
+    let mut outbounds: Vec<Value> =
+        Vec::with_capacity(1 + urltest_outbounds.len() + nodes.len() + 1);
     outbounds.push(selector);
+    outbounds.extend(urltest_outbounds);
+
     for node in nodes {
-        outbounds.push(node.outbound.clone());
+        let mut outbound = node.outbound.clone();
+        if settings.anti_dpi {
+            if let Some(obj) = outbound.as_object_mut() {
+                let proto = obj
+                    .get("type")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if proto != "shadowsocks" && proto != "hysteria2" {
+                    obj.insert("tcp_fast_open".to_string(), json!(false));
+                    obj.insert("tcp_multi_path".to_string(), json!(false));
+                }
+                if proto != "shadowsocks" {
+                    if let Some(tls_obj) = obj.get_mut("tls").and_then(|v| v.as_object_mut()) {
+                        let tls_enabled = tls_obj
+                            .get("enabled")
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(false);
+                        if tls_enabled && !tls_obj.contains_key("utls") {
+                            tls_obj.insert(
+                                "utls".to_string(),
+                                json!({
+                                    "enabled": true,
+                                    "fingerprint": "chrome"
+                                }),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        outbounds.push(outbound);
     }
+
     outbounds.push(json!({
         "type": "direct",
         "tag": "direct"
@@ -96,6 +226,35 @@ pub fn generate_singbox_config(
             "tag": "dns-direct"
         })
     };
+
+    let mut dns_servers = vec![json!({
+        "type": "https",
+        "tag": "dns-remote",
+        "server": dns_server,
+        "server_port": 443,
+        "path": "/dns-query",
+        "domain_resolver": "dns-direct",
+        "detour": "proxy"
+    })];
+
+    if settings.anti_dpi {
+        let fallback_ip = if dns_server == "8.8.8.8" {
+            "1.1.1.1"
+        } else {
+            "8.8.8.8"
+        };
+        dns_servers.push(json!({
+            "type": "https",
+            "tag": "dns-fallback",
+            "server": fallback_ip,
+            "server_port": 443,
+            "path": "/dns-query",
+            "domain_resolver": "dns-direct",
+            "detour": "proxy"
+        }));
+    }
+
+    dns_servers.push(dns_direct);
 
     let mut route_rules: Vec<Value> = vec![
         json!({ "action": "sniff" }),
@@ -185,18 +344,7 @@ pub fn generate_singbox_config(
             }
         },
         "dns": {
-            "servers": [
-                {
-                    "type": "https",
-                    "tag": "dns-remote",
-                    "server": dns_server,
-                    "server_port": 443,
-                    "path": "/dns-query",
-                    "domain_resolver": "dns-direct",
-                    "detour": "proxy"
-                },
-                dns_direct
-            ],
+            "servers": dns_servers,
             "final": "dns-remote",
             "strategy": dns_strategy,
             "independent_cache": true

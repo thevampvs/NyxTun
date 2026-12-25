@@ -57,9 +57,9 @@ export function ConnectionsModal({ lang, onClose }: ConnectionsModalProps) {
   );
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-2 sm:p-4 pt-safe pb-safe">
-      <div className="flex h-[90vh] sm:h-[560px] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-zinc-800 bg-[#101014] shadow-2xl">
-        <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-3.5">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-md p-2 sm:p-4 pt-safe pb-safe">
+      <div className="nyx-glass flex h-[90vh] sm:h-[560px] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-white/12 bg-[#0c101d]/90 shadow-2xl">
+        <div className="flex items-center justify-between border-b border-white/10 px-5 py-3.5">
           <div className="flex items-center gap-2.5 text-[13px] font-semibold text-zinc-100">
             <Activity className="h-4 w-4 text-zinc-400" />
             {t(lang, "activeConnections")} ({snap.connections.length})
@@ -81,7 +81,7 @@ export function ConnectionsModal({ lang, onClose }: ConnectionsModalProps) {
           </div>
         </div>
 
-        <div className="border-b border-zinc-800 bg-[#0b0b0e] px-5 py-2.5">
+        <div className="border-b border-white/10 bg-black/20 px-5 py-2.5">
           <div className="relative">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
             <input

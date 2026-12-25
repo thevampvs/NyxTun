@@ -454,11 +454,20 @@ struct InitialStateDto {
 }
 
 fn current_status_locked(store: &PersistedStore, core: &Option<RunningCore>, err: Option<String>) -> ConnectionStatus {
-    let active_node_name = store
-        .active_node_id
-        .as_ref()
-        .and_then(|id| store.nodes.iter().find(|n| &n.id == id))
-        .map(|n| n.name.clone());
+    let active_node_name = store.active_node_id.as_ref().and_then(|id| {
+        if let Some(folder_id) = id.strip_prefix("auto:") {
+            let fname = store
+                .settings
+                .folders
+                .iter()
+                .find(|f| f.id == folder_id)
+                .map(|f| f.name.clone())
+                .unwrap_or_else(|| folder_id.to_string());
+            Some(format!("⚡ Авто · {fname}"))
+        } else {
+            store.nodes.iter().find(|n| &n.id == id).map(|n| n.name.clone())
+        }
+    });
 
     ConnectionStatus {
         connected: core.is_some(),
@@ -467,6 +476,7 @@ fn current_status_locked(store: &PersistedStore, core: &Option<RunningCore>, err
         platform: std::env::consts::OS.to_string(),
         active_node_id: store.active_node_id.clone(),
         active_node_name,
+        active_folder_id: store.active_folder_id.clone(),
         clash_port: core.as_ref().map(|c| c.clash_port),
         error: err,
     }
@@ -806,6 +816,10 @@ async fn update_settings(
             || old.bypass_lan != settings.bypass_lan
             || old.bypass_ru != settings.bypass_ru
             || old.adblock != settings.adblock
+            || old.anti_dpi != settings.anti_dpi
+            || old.auto_failover != settings.auto_failover
+            || old.failover_interval_sec != settings.failover_interval_sec
+            || old.folders != settings.folders
             || old.app_split_mode != settings.app_split_mode
             || old.split_apps != settings.split_apps
             || old.direct_domains != settings.direct_domains
@@ -970,6 +984,9 @@ async fn import_profile(
 ) -> Result<InitialStateDto, String> {
     let mut parsed: PersistedStore =
         serde_json::from_str(&json_str).map_err(|e| format!("Invalid backup JSON: {e}"))?;
+    if parsed.settings.folders.is_empty() {
+        parsed.settings.folders = crate::models::default_folders();
+    }
     deduplicate_all_node_tags(&mut parsed.nodes);
     let _ = set_windows_autostart(parsed.settings.autostart);
     let was_connected = {
@@ -1257,12 +1274,161 @@ async fn set_mode(
     }
 }
 
+fn spawn_failover_watchdog(
+    app: AppHandle,
+    state: Arc<AppState>,
+    clash_port: u16,
+    clash_secret: String,
+    traffic_gen: Arc<AtomicU64>,
+    expected_gen: u64,
+    interval_sec: u16,
+) {
+    let wait_dur = std::time::Duration::from_secs(interval_sec.clamp(15, 120) as u64);
+    tauri::async_runtime::spawn(async move {
+        let mut fail_count: u32 = 0;
+        loop {
+            tokio::time::sleep(wait_dur).await;
+            if traffic_gen.load(Ordering::Relaxed) != expected_gen {
+                break;
+            }
+            let active_tag_opt = {
+                let store = state.store.lock().unwrap();
+                let core = state.core.lock().unwrap();
+                if core.is_none() {
+                    break;
+                }
+                match store.active_node_id.as_deref() {
+                    Some(id) if id.starts_with("auto:") => Some(id.to_string()),
+                    Some(id) => store
+                        .nodes
+                        .iter()
+                        .find(|n| n.id == id)
+                        .map(|n| n.tag.clone()),
+                    None => store.nodes.first().map(|n| n.tag.clone()),
+                }
+            };
+            let Some(active_tag) = active_tag_opt else {
+                continue;
+            };
+
+            if clash_api::probe_proxy_delay(clash_port, &clash_secret, &active_tag)
+                .await
+                .is_some()
+            {
+                fail_count = 0;
+                continue;
+            }
+
+            fail_count += 1;
+            if fail_count < 2 {
+                continue;
+            }
+            fail_count = 0;
+
+            let candidates: Vec<(String, String)> = {
+                let store = state.store.lock().unwrap();
+                if let Some(folder_id) = store.active_folder_id.as_deref() {
+                    if let Some(folder) = store.settings.folders.iter().find(|f| f.id == folder_id)
+                    {
+                        let list: Vec<(String, String)> = store
+                            .nodes
+                            .iter()
+                            .filter(|n| {
+                                config_gen::node_matches_folder(
+                                    folder,
+                                    n,
+                                    &store.favorite_node_ids,
+                                    &store.settings.folders,
+                                )
+                            })
+                            .map(|n| (n.id.clone(), n.tag.clone()))
+                            .collect();
+                        if !list.is_empty() {
+                            list
+                        } else {
+                            store
+                                .nodes
+                                .iter()
+                                .map(|n| (n.id.clone(), n.tag.clone()))
+                                .collect()
+                        }
+                    } else {
+                        store
+                            .nodes
+                            .iter()
+                            .map(|n| (n.id.clone(), n.tag.clone()))
+                            .collect()
+                    }
+                } else {
+                    store
+                        .nodes
+                        .iter()
+                        .map(|n| (n.id.clone(), n.tag.clone()))
+                        .collect()
+                }
+            };
+
+            if candidates.is_empty() {
+                continue;
+            }
+
+            if let Ok(results) =
+                clash_api::ping_batch_clash(clash_port, clash_secret.clone(), candidates).await
+            {
+                if traffic_gen.load(Ordering::Relaxed) != expected_gen {
+                    break;
+                }
+                if let Some(best) = results
+                    .into_iter()
+                    .filter(|r| r.latency_ms.is_some())
+                    .min_by_key(|r| r.latency_ms.unwrap_or(u32::MAX))
+                {
+                    if clash_api::switch_proxy(clash_port, &clash_secret, &best.tag)
+                        .await
+                        .is_ok()
+                    {
+                        let notif_info = {
+                            let mut store = state.store.lock().unwrap();
+                            if !store
+                                .active_node_id
+                                .as_deref()
+                                .is_some_and(|id| id.starts_with("auto:"))
+                            {
+                                store.active_node_id = Some(best.node_id.clone());
+                                let _ = state.save_store(&store);
+                            }
+                            let name = store
+                                .nodes
+                                .iter()
+                                .find(|n| n.id == best.node_id)
+                                .map(|n| n.name.clone())
+                                .unwrap_or_else(|| best.tag.clone());
+                            (name, !store.settings.show_notification)
+                        };
+                        #[cfg(target_os = "android")]
+                        {
+                            let _ = app.vpn().update_notification(notif_info.0, notif_info.1);
+                        }
+                        #[cfg(not(target_os = "android"))]
+                        let _ = notif_info;
+                        refresh_tray(&app);
+                        let store = state.store.lock().unwrap();
+                        let core = state.core.lock().unwrap();
+                        let status = current_status_locked(&store, &core, None);
+                        let _ = app.emit("connection-status", &status);
+                    }
+                }
+            }
+        }
+    });
+}
+
 async fn connect_internal(app: &AppHandle, state: &Arc<AppState>) -> Result<ConnectionStatus, String> {
     // Stop any previous or orphaned sing-box instance cleanly
     stop_core_sync(Some(app), state);
     tokio::time::sleep(std::time::Duration::from_millis(150)).await;
 
-    let (nodes, active_tag, active_id, mode, settings) = {
+    let (nodes, favorite_node_ids, active_tag, active_label, active_id, mode, settings) = {
         let mut store = state.store.lock().unwrap();
         if store.nodes.is_empty() {
             return Err("Add a subscription or server key before connecting".to_string());
@@ -1271,19 +1437,55 @@ async fn connect_internal(app: &AppHandle, state: &Arc<AppState>) -> Result<Conn
             .active_node_id
             .clone()
             .unwrap_or_else(|| store.nodes[0].id.clone());
-        let active_tag = store
-            .nodes
-            .iter()
-            .find(|n| n.id == active_id)
-            .or_else(|| store.nodes.first())
-            .map(|n| n.tag.clone())
-            .unwrap();
+
+        let (active_tag, active_label) = if let Some(folder_id) = active_id.strip_prefix("auto:") {
+            let folder_opt = store
+                .settings
+                .folders
+                .iter()
+                .find(|f| f.id == folder_id && f.enabled);
+            if let Some(folder) = folder_opt {
+                let members = config_gen::folder_node_tags(
+                    folder,
+                    &store.nodes,
+                    &store.favorite_node_ids,
+                    &store.settings.folders,
+                );
+                if !members.is_empty() {
+                    (active_id.clone(), format!("Авто · {}", folder.name))
+                } else {
+                    let tag = store.nodes[0].tag.clone();
+                    let name = store.nodes[0].name.clone();
+                    store.active_folder_id = None;
+                    (tag, name)
+                }
+            } else {
+                let tag = store.nodes[0].tag.clone();
+                let name = store.nodes[0].name.clone();
+                store.active_folder_id = None;
+                (tag, name)
+            }
+        } else {
+            let (node_id, tag, name) = {
+                let node = store
+                    .nodes
+                    .iter()
+                    .find(|n| n.id == active_id)
+                    .or_else(|| store.nodes.first())
+                    .unwrap();
+                (node.id.clone(), node.tag.clone(), node.name.clone())
+            };
+            push_recent_node(&mut store, &node_id);
+            (tag, name)
+        };
+
         store.active_node_id = Some(active_id.clone());
-        push_recent_node(&mut store, &active_id);
         let _ = state.save_store(&store);
         (
             store.nodes.clone(),
+            store.favorite_node_ids.clone(),
             active_tag,
+            active_label,
             active_id,
             store.mode,
             store.settings.clone(),
@@ -1296,6 +1498,7 @@ async fn connect_internal(app: &AppHandle, state: &Arc<AppState>) -> Result<Conn
 
     let cfg = config_gen::generate_singbox_config(
         &nodes,
+        &favorite_node_ids,
         Some(&active_tag),
         mode,
         mixed_port,
@@ -1322,7 +1525,7 @@ async fn connect_internal(app: &AppHandle, state: &Arc<AppState>) -> Result<Conn
         let app_mobile = app.clone();
         let cfg_path_str = cfg_path.to_string_lossy().to_string();
         let split_apps = settings.split_apps.clone();
-        let server_name = active_tag.clone();
+        let server_name = active_label.clone();
         let silent_notification = !settings.show_notification;
         let clash_secret_mobile = clash_secret.clone();
         tokio::task::spawn_blocking(move || {
@@ -1456,12 +1659,24 @@ async fn connect_internal(app: &AppHandle, state: &Arc<AppState>) -> Result<Conn
             .await;
     });
 
+    if settings.auto_failover && nodes.len() > 1 {
+        spawn_failover_watchdog(
+            app.clone(),
+            state.clone(),
+            clash_port,
+            clash_secret.clone(),
+            state.traffic_gen.clone(),
+            gen_val,
+            settings.failover_interval_sec,
+        );
+    }
+
     refresh_tray(app);
     let store = state.store.lock().unwrap();
     let core = state.core.lock().unwrap();
     let status = current_status_locked(&store, &core, None);
     let _ = app.emit("connection-status", &status);
-    let _ = active_id;
+    let _ = (active_id, active_label);
     Ok(status)
 }
 
@@ -1499,6 +1714,7 @@ async fn select_node_internal(
             .cloned()
             .ok_or_else(|| "Server node not found".to_string())?;
         store.active_node_id = Some(node.id.clone());
+        store.active_folder_id = None;
         push_recent_node(&mut store, &node.id);
         state.save_store(&store)?;
 
@@ -1536,6 +1752,106 @@ async fn select_node(
     state: State<'_, Arc<AppState>>,
 ) -> Result<ConnectionStatus, String> {
     select_node_internal(node_id, &app, &state).await
+}
+
+#[tauri::command]
+async fn select_auto_folder(
+    folder_id: String,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<ConnectionStatus, String> {
+    let auto_tag = format!("auto:{folder_id}");
+    let (label, silent_notif, clash_info) = {
+        let mut store = state.store.lock().unwrap();
+        let folder = store
+            .settings
+            .folders
+            .iter()
+            .find(|f| f.id == folder_id && f.enabled)
+            .cloned()
+            .ok_or_else(|| "Folder not found".to_string())?;
+        let members = config_gen::folder_node_tags(
+            &folder,
+            &store.nodes,
+            &store.favorite_node_ids,
+            &store.settings.folders,
+        );
+        if members.is_empty() {
+            return Err("No servers in this folder".to_string());
+        }
+        store.active_node_id = Some(auto_tag.clone());
+        store.active_folder_id = Some(folder_id.clone());
+        state.save_store(&store)?;
+        let core = state.core.lock().unwrap();
+        let info = core
+            .as_ref()
+            .map(|c| (c.clash_port, c.clash_secret.clone()));
+        (
+            format!("Авто · {}", folder.name),
+            !store.settings.show_notification,
+            info,
+        )
+    };
+
+    if let Some((port, secret)) = clash_info {
+        if clash_api::switch_proxy(port, &secret, &auto_tag).await.is_err() {
+            // If sing-box config didn't have this urltest group yet, reconnect to regenerate it
+            return connect_internal(&app, &state).await;
+        }
+        #[cfg(target_os = "android")]
+        {
+            let _ = app.vpn().update_notification(label, silent_notif);
+        }
+        #[cfg(not(target_os = "android"))]
+        let _ = (label, silent_notif);
+    } else {
+        let _ = (label, silent_notif);
+    }
+
+    refresh_tray(&app);
+    let store = state.store.lock().unwrap();
+    let core = state.core.lock().unwrap();
+    let status = current_status_locked(&store, &core, None);
+    let _ = app.emit("connection-status", &status);
+    Ok(status)
+}
+
+#[tauri::command]
+async fn toggle_node_in_folder(
+    folder_id: String,
+    node_id: String,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<InitialStateDto, String> {
+    let was_connected = {
+        let mut store = state.store.lock().unwrap();
+        let folder = store
+            .settings
+            .folders
+            .iter_mut()
+            .find(|f| f.id == folder_id)
+            .ok_or_else(|| "Folder not found".to_string())?;
+        if let Some(pos) = folder.node_ids.iter().position(|id| id == &node_id) {
+            folder.node_ids.remove(pos);
+        } else {
+            folder.node_ids.push(node_id);
+        }
+        state.save_store(&store)?;
+        state.core.lock().unwrap().is_some()
+    };
+
+    if was_connected {
+        let _ = connect_internal(&app, &state).await;
+    }
+
+    let store = state.store.lock().unwrap();
+    let core = state.core.lock().unwrap();
+    Ok(InitialStateDto {
+        subscriptions: store.subscriptions.clone(),
+        nodes: nodes_to_dtos(&store),
+        status: current_status_locked(&store, &core, None),
+        settings: store.settings.clone(),
+    })
 }
 
 #[tauri::command]
@@ -1620,6 +1936,9 @@ pub fn run() {
                 .ok()
                 .and_then(|s| serde_json::from_str(&s).ok())
                 .unwrap_or_default();
+            if loaded_store.settings.folders.is_empty() {
+                loaded_store.settings.folders = crate::models::default_folders();
+            }
             deduplicate_all_node_tags(&mut loaded_store.nodes);
 
             // Clean up any orphaned sing-box process from a previous crash/kill
@@ -1765,6 +2084,8 @@ pub fn run() {
             connect,
             disconnect,
             select_node,
+            select_auto_folder,
+            toggle_node_in_folder,
             ping_all
         ])
         .build(tauri::generate_context!())

@@ -54,6 +54,30 @@ fn encode_path_segment(s: &str) -> String {
     out
 }
 
+/// Probe a single proxy delay via Clash API, trying Cloudflare 204 first then Google 204.
+pub async fn probe_proxy_delay(port: u16, secret: &str, tag: &str) -> Option<u32> {
+    let client = build_local_client(4500).ok()?;
+    let encoded_tag = encode_path_segment(tag);
+    for probe_url in [
+        "http://cp.cloudflare.com/generate_204",
+        "http://www.gstatic.com/generate_204",
+    ] {
+        let url = format!(
+            "http://127.0.0.1:{port}/proxies/{encoded_tag}/delay?timeout=3500&url={probe_url}"
+        );
+        if let Ok(resp) = client.get(&url).bearer_auth(secret).send().await {
+            if resp.status().is_success() {
+                if let Some(delay) = resp.json::<DelayResponse>().await.ok().and_then(|d| d.delay) {
+                    if delay > 0 {
+                        return Some(delay);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Batch ping through Clash API with a concurrency pool of at most 10 parallel requests.
 pub async fn ping_batch_clash(
     port: u16,
@@ -67,15 +91,30 @@ pub async fn ping_batch_clash(
             let secret = secret.clone();
             async move {
                 let encoded_tag = encode_path_segment(&tag);
-                let url = format!(
-                    "http://127.0.0.1:{port}/proxies/{encoded_tag}/delay?timeout=3500&url=http://www.gstatic.com/generate_204"
-                );
-                let latency_ms = match client.get(&url).bearer_auth(&secret).send().await {
-                    Ok(resp) if resp.status().is_success() => {
-                        resp.json::<DelayResponse>().await.ok().and_then(|d| d.delay)
+                let mut latency_ms: Option<u32> = None;
+                for probe_url in [
+                    "http://cp.cloudflare.com/generate_204",
+                    "http://www.gstatic.com/generate_204",
+                ] {
+                    let url = format!(
+                        "http://127.0.0.1:{port}/proxies/{encoded_tag}/delay?timeout=3500&url={probe_url}"
+                    );
+                    if let Ok(resp) = client.get(&url).bearer_auth(&secret).send().await {
+                        if resp.status().is_success() {
+                            if let Some(d) = resp
+                                .json::<DelayResponse>()
+                                .await
+                                .ok()
+                                .and_then(|d| d.delay)
+                            {
+                                if d > 0 {
+                                    latency_ms = Some(d);
+                                    break;
+                                }
+                            }
+                        }
                     }
-                    _ => None,
-                };
+                }
                 PingResult {
                     node_id,
                     tag,

@@ -8,7 +8,10 @@ import {
   ArrowUpDown,
   Check,
   Download,
+  Folder,
+  FolderPlus,
   Globe,
+  Layers,
   Link2,
   Loader2,
   Plus,
@@ -20,14 +23,18 @@ import {
   Shield,
   ShieldAlert,
   ShieldCheck,
+  Signal,
   Star,
   Trash2,
   X,
+  Zap,
 } from "lucide-react";
 import "./App.css";
+import { BackgroundCanvas } from "./components/BackgroundCanvas";
 import { ConnectionsModal } from "./ConnectionsModal";
 import { getIntlLocale, normalizeLang, t, type LangCode } from "./i18n";
 import { SettingsModal } from "./SettingsModal";
+import { DEFAULT_FOLDERS, folderMatchesNode, hexToRgba, THEME_PRESETS } from "./themePresets";
 import type {
   AppSettings,
   ConnectionStatus,
@@ -36,6 +43,7 @@ import type {
   IpInfo,
   PingResult,
   ProxyMode,
+  ServerFolder,
   ServerNodeDto,
   SubscriptionInfo,
   TrafficStats,
@@ -43,6 +51,25 @@ import type {
 } from "./types";
 
 const PROTOCOLS = ["all", "vless", "vmess", "trojan", "ss", "hy2"] as const;
+
+function FolderIcon({ icon, className }: { icon: string; className?: string }) {
+  switch (icon) {
+    case "globe":
+      return <Globe className={className} />;
+    case "star":
+      return <Star className={className} />;
+    case "zap":
+      return <Zap className={className} />;
+    case "download":
+      return <Download className={className} />;
+    case "signal":
+      return <Signal className={className} />;
+    case "layers":
+      return <Layers className={className} />;
+    default:
+      return <Folder className={className} />;
+  }
+}
 
 function formatBytes(bytes: number | null | undefined): string {
   if (bytes == null || bytes < 0) return "—";
@@ -74,6 +101,7 @@ export function App() {
     is_admin: false,
     active_node_id: null,
     active_node_name: null,
+    active_folder_id: null,
     clash_port: null,
     error: null,
   });
@@ -93,6 +121,9 @@ export function App() {
   const [traffic, setTraffic] = useState<TrafficStats | null>(null);
   const [ipInfo, setIpInfo] = useState<IpInfo | null>(null);
   const [checkingIp, setCheckingIp] = useState(false);
+  const [activeFolderId, setActiveFolderId] = useState<string>("all");
+  const [folderPickerNodeId, setFolderPickerNodeId] = useState<string | null>(null);
+
   const [settings, setSettings] = useState<AppSettings>({
     language: "ru",
     mixed_port: 10808,
@@ -107,25 +138,19 @@ export function App() {
     autostart: false,
     start_minimized: false,
     show_notification: true,
+    auto_failover: true,
+    failover_interval_sec: 25,
+    anti_dpi: true,
+    folders: DEFAULT_FOLDERS,
     app_split_mode: "all",
     split_apps: [],
     direct_domains: [],
     proxy_domains: [],
-    theme: {
-      name: "Obsidian",
-      accent: "#10b981",
-      bg_color: "#09090b",
-      surface_color: "#101013",
-      bg_image: "",
-      bg_blur: 8,
-      bg_dim: 65,
-      panel_opacity: 88,
-    },
+    theme: THEME_PRESETS[0],
   });
 
   const [search, setSearch] = useState("");
   const [protocolFilter, setProtocolFilter] = useState<(typeof PROTOCOLS)[number]>("all");
-  const [onlyFavorites, setOnlyFavorites] = useState(false);
   const [selectedSubId, setSelectedSubId] = useState<string | null>(null);
   const [sortByPing, setSortByPing] = useState(false);
 
@@ -135,7 +160,13 @@ export function App() {
     setSubscriptions(data.subscriptions);
     setNodes(data.nodes);
     setStatus(data.status);
-    if (data.settings) setSettings(data.settings);
+    if (data.settings) {
+      setSettings({
+        ...data.settings,
+        folders: data.settings.folders?.length ? data.settings.folders : DEFAULT_FOLDERS,
+        theme: { ...THEME_PRESETS[0], ...data.settings.theme },
+      });
+    }
   }, []);
 
   useEffect(() => {
@@ -147,9 +178,7 @@ export function App() {
       .then((info) => {
         if (info) setUpdateInfo(info);
       })
-      .catch(() => {
-        // Ignore offline/update check errors silently
-      });
+      .catch(() => {});
 
     const unlistenStatus = listen<ConnectionStatus>("connection-status", (e) => {
       setStatus(e.payload);
@@ -293,9 +322,7 @@ export function App() {
       try {
         const next = await invoke<ConnectionStatus>("set_mode", { mode: "system_proxy" });
         setStatus(next);
-      } catch {
-        // ignore
-      }
+      } catch {}
     }
   };
 
@@ -305,9 +332,7 @@ export function App() {
       try {
         const next = await invoke<ConnectionStatus>("set_mode", { mode: "system_proxy" });
         setStatus(next);
-      } catch {
-        // ignore
-      }
+      } catch {}
     }
   };
 
@@ -345,10 +370,33 @@ export function App() {
     }
   };
 
+  const handleToggleNodeInFolder = async (folderId: string, nodeId: string) => {
+    setErrorBanner(null);
+    try {
+      const updated = await invoke<InitialStateDto>("toggle_node_in_folder", {
+        folderId,
+        nodeId,
+      });
+      applyInitialState(updated);
+    } catch (err) {
+      setErrorBanner(String(err));
+    }
+  };
+
   const handleSelectNode = async (nodeId: string) => {
     setErrorBanner(null);
     try {
       const next = await invoke<ConnectionStatus>("select_node", { nodeId });
+      setStatus(next);
+    } catch (err) {
+      setErrorBanner(String(err));
+    }
+  };
+
+  const handleSelectAutoFolder = async (folderId: string) => {
+    setErrorBanner(null);
+    try {
+      const next = await invoke<ConnectionStatus>("select_auto_folder", { folderId });
       setStatus(next);
     } catch (err) {
       setErrorBanner(String(err));
@@ -426,11 +474,41 @@ export function App() {
     }
   };
 
+  const allFolders: ServerFolder[] = useMemo(
+    () => (settings.folders?.length ? settings.folders : DEFAULT_FOLDERS),
+    [settings.folders]
+  );
+
+  const visibleFolders = useMemo(
+    () => allFolders.filter((f) => f.enabled),
+    [allFolders]
+  );
+
+  const activeFolder = useMemo(
+    () => visibleFolders.find((f) => f.id === activeFolderId) ?? visibleFolders[0] ?? DEFAULT_FOLDERS[0],
+    [visibleFolders, activeFolderId]
+  );
+
+  const folderCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const f of visibleFolders) {
+      counts[f.id] = nodes.filter((n) => folderMatchesNode(f, n, allFolders)).length;
+    }
+    return counts;
+  }, [visibleFolders, nodes, allFolders]);
+
+  const assignableFolders = useMemo(
+    () => allFolders.filter((f) => f.id !== "all" && f.id !== "favorites"),
+    [allFolders]
+  );
+
   const filteredNodes = useMemo(() => {
     const q = search.trim().toLowerCase();
     let list = nodes.filter((n) => {
       if (selectedSubId && n.subscription_id !== selectedSubId) return false;
-      if (onlyFavorites && !n.is_favorite) return false;
+      if (activeFolder && activeFolder.id !== "all" && !folderMatchesNode(activeFolder, n, allFolders)) {
+        return false;
+      }
       if (protocolFilter !== "all" && n.protocol !== protocolFilter) return false;
       if (!q) return true;
       return (
@@ -449,35 +527,41 @@ export function App() {
       });
     }
     return list;
-  }, [nodes, search, protocolFilter, onlyFavorites, selectedSubId, sortByPing]);
+  }, [nodes, search, protocolFilter, selectedSubId, activeFolder, allFolders, sortByPing]);
 
   const rowVirtualizer = useVirtualizer({
     count: filteredNodes.length,
     getScrollElement: () => listParentRef.current,
-    estimateSize: () => 52,
+    estimateSize: () => 56,
     overscan: 12,
   });
 
   const lang = normalizeLang(settings.language);
   const isMobilePlatform = status.platform === "android" || status.platform === "ios";
-  const theme = settings.theme;
-  const hasBgImage = Boolean(theme?.bg_image?.trim());
-  const surfaceAlpha = hasBgImage ? (theme?.panel_opacity ?? 88) / 100 : 1;
-
-  const hexToRgba = (hex: string, alpha: number) => {
-    const clean = hex.replace("#", "");
-    if (clean.length !== 6) return `rgba(16, 16, 19, ${alpha})`;
-    const r = parseInt(clean.slice(0, 2), 16);
-    const g = parseInt(clean.slice(2, 4), 16);
-    const b = parseInt(clean.slice(4, 6), 16);
-    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-  };
+  const theme = settings.theme || THEME_PRESETS[0];
+  const accent = theme.accent || "#38bdf8";
+  const stylePreset = theme.style_preset || "liquid_glass";
+  const hasBgImage = Boolean(theme.bg_image?.trim());
+  const isMinimal = stylePreset === "minimal";
+  const isCyber = stylePreset === "cyber";
+  const surfaceAlpha = isMinimal ? 0.96 : (theme.panel_opacity ?? 72) / 100;
+  const blurPx = isMinimal ? 0 : Math.max(0, Math.min(32, theme.glass_blur ?? 18));
+  const glowEnabled = Boolean(theme.border_glow) && !isMinimal;
+  const isAutoActive = Boolean(status.active_node_id?.startsWith("auto:"));
+  const isCurrentFolderAutoActive = status.active_node_id === `auto:${activeFolder.id}`;
+  const currentFolderNodeCount = folderCounts[activeFolder.id] ?? 0;
 
   return (
     <div
       className="relative flex flex-col md:flex-row h-screen w-screen overflow-hidden text-zinc-200 pt-safe"
-      style={{ backgroundColor: theme?.bg_color || "#09090b" }}
+      style={{
+        backgroundColor: theme.bg_color || "#060812",
+        ["--nyx-accent-glow" as string]: hexToRgba(accent, 0.45),
+      }}
     >
+      {/* Animated Ambient Background Layer */}
+      <BackgroundCanvas theme={theme} />
+
       {/* Custom Background Image Layer */}
       {hasBgImage && (
         <>
@@ -490,113 +574,165 @@ export function App() {
           />
           <div
             className="pointer-events-none fixed inset-0 z-0"
-            style={{ backgroundColor: `rgba(0, 0, 0, ${(theme.bg_dim ?? 65) / 100})` }}
+            style={{ backgroundColor: `rgba(0, 0, 0, ${(theme.bg_dim ?? 62) / 100})` }}
           />
         </>
       )}
 
       {/* Left Sidebar (Home view on mobile) */}
       <aside
-        className={`relative z-10 w-full md:w-76 flex-1 md:flex-initial shrink-0 flex-col md:border-r border-zinc-800/80 backdrop-blur-md overflow-hidden ${
-          mobileTab === "home" ? "flex" : "hidden md:flex"
-        }`}
-        style={{ backgroundColor: hexToRgba(theme?.surface_color || "#101013", surfaceAlpha) }}
+        className={`relative z-10 w-full md:w-80 flex-1 md:flex-initial shrink-0 flex-col md:border-r overflow-hidden ${
+          isMinimal ? "border-zinc-800/90" : "border-white/10 nyx-glass"
+        } ${mobileTab === "home" ? "flex" : "hidden md:flex"}`}
+        style={{
+          backgroundColor: hexToRgba(theme.surface_color || "#0d1222", surfaceAlpha),
+          backdropFilter: blurPx > 0 ? `blur(${blurPx}px) saturate(145%)` : undefined,
+          WebkitBackdropFilter: blurPx > 0 ? `blur(${blurPx}px) saturate(145%)` : undefined,
+        }}
       >
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-zinc-800/70 px-4 py-3.5">
+        <div className="flex items-center justify-between border-b border-white/8 px-4 py-3.5">
           <div className="flex items-center gap-2.5">
             <img
               src="/nyxtun-logo.png"
               alt="NyxTun"
-              className="h-7 w-7 rounded-md object-cover"
+              className="h-8 w-8 rounded-xl object-cover shadow-md ring-1 ring-white/10"
             />
             <div className="leading-tight">
-              <div className="text-[13px] font-semibold text-zinc-100">NyxTun</div>
-              <div className="text-[11px] text-zinc-500">sing-box core</div>
+              <div className="flex items-center gap-1.5 text-[13.5px] font-semibold tracking-tight text-white">
+                NyxTun
+                <span className="rounded bg-white/10 px-1.5 py-0.5 text-[9px] font-semibold text-zinc-300">
+                  v0.3
+                </span>
+              </div>
+              <div className="text-[11px] text-zinc-400">sing-box · {settings.anti_dpi ? "Anti-DPI" : "core"}</div>
             </div>
           </div>
 
           <div className="flex items-center gap-1.5">
             <span
-              className={`inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-[11px] font-medium ${
+              className={`inline-flex items-center gap-1.5 rounded-lg px-2 py-0.5 text-[11px] font-medium border ${
                 status.connected
-                  ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/25"
-                  : "bg-zinc-900 text-zinc-500 border border-zinc-800"
+                  ? "text-white"
+                  : "bg-black/25 text-zinc-400 border-white/10"
               }`}
+              style={
+                status.connected
+                  ? {
+                      backgroundColor: hexToRgba(accent, 0.16),
+                      borderColor: hexToRgba(accent, 0.45),
+                      color: accent,
+                    }
+                  : undefined
+              }
             >
               <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  status.connected ? "bg-emerald-400" : "bg-zinc-600"
-                }`}
+                className={`h-1.5 w-1.5 rounded-full ${status.connected ? "" : "bg-zinc-600"}`}
+                style={status.connected ? { backgroundColor: accent } : undefined}
               />
               {status.connected ? "Online" : "Offline"}
             </span>
             <button
               onClick={openSettingsModal}
               title={t(lang, "settings")}
-              className="rounded-md border border-zinc-800 bg-zinc-900/90 p-1.5 text-zinc-400 hover:border-zinc-700 hover:text-zinc-100 transition cursor-pointer"
+              className="rounded-lg border border-white/10 bg-white/5 p-1.5 text-zinc-300 hover:bg-white/10 hover:text-white transition cursor-pointer"
             >
               <Settings className="h-3.5 w-3.5" />
             </button>
           </div>
         </div>
 
-        {/* Connection Control */}
-        <div className="flex flex-col gap-4 border-b border-zinc-800/70 px-4 py-6">
+        {/* Hero Connection Control */}
+        <div className="flex flex-col gap-3.5 border-b border-white/8 px-4 py-5">
           <button
             onClick={handleToggleConnect}
             disabled={isConnecting}
-            className={`group flex w-full flex-col items-center justify-center gap-3 rounded-xl border px-4 py-6 text-center transition cursor-pointer ${
-              status.connected
-                ? "border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/15"
-                : "border-zinc-800 bg-zinc-900/80 hover:border-zinc-700 hover:bg-zinc-900"
+            className={`group relative flex w-full flex-col items-center justify-center gap-3 overflow-hidden rounded-2xl border px-4 py-6 text-center transition cursor-pointer ${
+              isCyber ? "nyx-cyber-border" : "nyx-glass-card"
             } disabled:opacity-60`}
+            style={{
+              borderColor: status.connected
+                ? hexToRgba(accent, glowEnabled ? 0.55 : 0.35)
+                : "rgba(255,255,255,0.10)",
+              background: status.connected
+                ? `radial-gradient(circle at 50% 35%, ${hexToRgba(accent, 0.22)} 0%, ${hexToRgba(accent, 0.05)} 70%)`
+                : "linear-gradient(180deg, rgba(255,255,255,0.06) 0%, rgba(255,255,255,0.02) 100%)",
+              boxShadow:
+                status.connected && glowEnabled
+                  ? `0 0 36px -12px ${hexToRgba(accent, 0.65)}, inset 0 1px 0 rgba(255,255,255,0.18)`
+                  : undefined,
+            }}
           >
-            <div
-              className={`flex h-16 w-16 items-center justify-center rounded-full border transition ${
-                status.connected
-                  ? ""
-                  : "border-zinc-700 bg-zinc-800 text-zinc-300 group-hover:border-zinc-500 group-hover:text-white"
-              }`}
-              style={
-                status.connected
-                  ? {
-                      borderColor: theme?.accent || "#10b981",
-                      backgroundColor: hexToRgba(theme?.accent || "#10b981", 0.18),
-                      color: theme?.accent || "#10b981",
-                    }
-                  : undefined
-              }
-            >
-              {isConnecting ? (
-                <Loader2 className="h-7 w-7 animate-spin" />
-              ) : (
-                <Power className="h-7 w-7" />
+            <div className="relative flex h-18 w-18 items-center justify-center">
+              {status.connected && !theme.reduce_motion && (
+                <span
+                  className="absolute inset-0 rounded-full border"
+                  style={{
+                    borderColor: hexToRgba(accent, 0.55),
+                    animation: "nyx-pulse-ring 2.6s ease-out infinite",
+                  }}
+                />
               )}
+              <div
+                className="relative flex h-16 w-16 items-center justify-center rounded-full border transition duration-200"
+                style={
+                  status.connected
+                    ? {
+                        borderColor: accent,
+                        backgroundColor: hexToRgba(accent, 0.20),
+                        color: accent,
+                        boxShadow: glowEnabled ? `0 0 24px -4px ${hexToRgba(accent, 0.7)}` : undefined,
+                      }
+                    : {
+                        borderColor: "rgba(255,255,255,0.18)",
+                        backgroundColor: "rgba(255,255,255,0.05)",
+                        color: "#e4e4e7",
+                      }
+                }
+              >
+                {isConnecting ? (
+                  <Loader2 className="h-7 w-7 animate-spin" />
+                ) : (
+                  <Power className="h-7 w-7" />
+                )}
+              </div>
             </div>
+
             <div className="w-full min-w-0">
-              <div className="text-[14px] font-semibold text-zinc-100">
+              <div className="flex items-center justify-center gap-1.5 text-[14.5px] font-semibold text-white">
                 {isConnecting
                   ? t(lang, "applying")
                   : status.connected
                   ? t(lang, "connected")
                   : t(lang, "connect")}
               </div>
-              <div className="mt-1 truncate text-[11px] text-zinc-400">
+              <div className="mt-1 truncate text-[11.5px] text-zinc-300/90">
                 {status.active_node_name ?? t(lang, "noServerSelected")}
               </div>
+              {isAutoActive && (
+                <div
+                  className="mt-1.5 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                  style={{
+                    backgroundColor: hexToRgba(accent, 0.16),
+                    color: accent,
+                  }}
+                >
+                  <Zap className="h-2.5 w-2.5" />
+                  {t(lang, "autoModeActive")}
+                </div>
+              )}
             </div>
           </button>
 
-          {/* Mode Switcher (Desktop only; Android/iOS use native system VPN) */}
+          {/* Mode Switcher (Desktop only) */}
           {!isMobilePlatform && (
-            <div className="grid grid-cols-2 rounded-lg bg-zinc-950 p-0.5 border border-zinc-800/90">
+            <div className="grid grid-cols-2 gap-1 rounded-xl bg-black/30 p-1 border border-white/10">
               <button
                 onClick={() => handleModeChange("system_proxy")}
-                className={`flex items-center justify-center gap-1.5 rounded-md py-1.5 text-[12px] font-medium transition cursor-pointer ${
+                className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-[12px] font-medium transition cursor-pointer ${
                   status.mode === "system_proxy"
-                    ? "bg-zinc-800 text-zinc-100"
-                    : "text-zinc-500 hover:text-zinc-300"
+                    ? "bg-white/12 text-white shadow-sm"
+                    : "text-zinc-400 hover:text-zinc-200"
                 }`}
               >
                 <Globe className="h-3.5 w-3.5" />
@@ -604,10 +740,10 @@ export function App() {
               </button>
               <button
                 onClick={() => handleModeChange("tun")}
-                className={`flex items-center justify-center gap-1.5 rounded-md py-1.5 text-[12px] font-medium transition cursor-pointer ${
+                className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-[12px] font-medium transition cursor-pointer ${
                   status.mode === "tun"
-                    ? "bg-zinc-800 text-zinc-100"
-                    : "text-zinc-500 hover:text-zinc-300"
+                    ? "bg-white/12 text-white shadow-sm"
+                    : "text-zinc-400 hover:text-zinc-200"
                 }`}
               >
                 <ShieldCheck className="h-3.5 w-3.5" />
@@ -617,23 +753,23 @@ export function App() {
           )}
 
           {/* Live Speed + IP Check */}
-          <div className="flex items-center justify-between text-[11px] text-zinc-400">
-            <div className="font-mono tabular-nums">
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-white/8 bg-black/20 px-3 py-2 text-[11px]">
+            <div className="font-mono tabular-nums truncate">
               {status.connected && traffic ? (
                 <span>
-                  <span className="text-emerald-400">↓ {formatBytes(traffic.down_bps)}/s</span>
-                  {" · "}
-                  <span className="text-zinc-300">↑ {formatBytes(traffic.up_bps)}/s</span>
+                  <span style={{ color: accent }}>↓ {formatBytes(traffic.down_bps)}/s</span>
+                  <span className="text-zinc-600"> · </span>
+                  <span className="text-zinc-200">↑ {formatBytes(traffic.up_bps)}/s</span>
                 </span>
               ) : (
-                <span className="text-zinc-600">↓ 0 B/s · ↑ 0 B/s</span>
+                <span className="text-zinc-500">↓ 0 B/s · ↑ 0 B/s</span>
               )}
             </div>
             <button
               onClick={handleCheckIp}
               disabled={checkingIp}
               title={t(lang, "checkIp")}
-              className="rounded border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-[10px] font-medium text-zinc-300 hover:border-zinc-700 hover:text-white cursor-pointer"
+              className="shrink-0 rounded-lg border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] font-medium text-zinc-200 hover:bg-white/12 cursor-pointer transition"
             >
               {checkingIp ? "..." : ipInfo ? `${ipInfo.country_code ?? ""} ${ipInfo.ip}` : t(lang, "checkIp")}
             </button>
@@ -641,7 +777,7 @@ export function App() {
         </div>
 
         {/* Add Subscription / Key */}
-        <div className="border-b border-zinc-800/70 px-4 py-3">
+        <div className="border-b border-white/8 px-4 py-3">
           <div className="flex gap-1.5">
             <input
               type="text"
@@ -649,13 +785,14 @@ export function App() {
               onChange={(e) => setInputUrl(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && handleAddOrImport()}
               placeholder={t(lang, "subPlaceholder")}
-              className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-[12px] text-zinc-200 placeholder:text-zinc-600 focus:border-zinc-600 focus:outline-none"
+              className="w-full rounded-xl border border-white/10 bg-black/25 px-3 py-1.5 text-[12px] text-zinc-100 placeholder:text-zinc-500 focus:border-white/25 focus:outline-none"
             />
             <button
               onClick={() => handleAddOrImport()}
               disabled={isImporting || !inputUrl.trim()}
               title={t(lang, "add")}
-              className="flex shrink-0 items-center justify-center rounded-md bg-zinc-100 px-2.5 text-zinc-950 hover:bg-white disabled:opacity-35 transition cursor-pointer"
+              className="flex shrink-0 items-center justify-center rounded-xl px-3 text-zinc-950 font-semibold disabled:opacity-35 transition cursor-pointer"
+              style={{ backgroundColor: accent }}
             >
               {isImporting ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -667,14 +804,14 @@ export function App() {
         </div>
 
         {/* Subscriptions List */}
-        <div className="flex-1 overflow-y-auto p-3 space-y-1.5">
+        <div className="flex-1 overflow-y-auto p-3 space-y-2">
           {subscriptions.length > 0 && (
-            <div className="flex items-center justify-between px-1 pb-1 text-[11px] text-zinc-500">
+            <div className="flex items-center justify-between px-1 pb-0.5 text-[11px] text-zinc-400">
               <span>{t(lang, "subscriptions")} ({subscriptions.length})</span>
               {selectedSubId && (
                 <button
                   onClick={() => setSelectedSubId(null)}
-                  className="text-zinc-300 hover:text-white cursor-pointer"
+                  className="text-zinc-200 hover:text-white cursor-pointer"
                 >
                   {t(lang, "resetFilter")}
                 </button>
@@ -682,7 +819,7 @@ export function App() {
             </div>
           )}
           {subscriptions.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-zinc-800 p-4 text-center text-[12px] text-zinc-500">
+            <div className="rounded-xl border border-dashed border-white/12 bg-white/[0.02] p-4 text-center text-[12px] text-zinc-400">
               {t(lang, "noSubscriptions")}
             </div>
           ) : (
@@ -701,17 +838,18 @@ export function App() {
                 <div
                   key={sub.id}
                   onClick={() => setSelectedSubId(isSelected ? null : sub.id)}
-                  className={`rounded-lg border p-2.5 text-[12px] transition cursor-pointer ${
+                  className={`nyx-glass-card rounded-xl border p-2.5 text-[12px] cursor-pointer ${
                     isExpired || isExhausted
-                      ? "border-rose-500/40 bg-rose-500/5"
+                      ? "border-rose-500/40 bg-rose-500/10"
                       : isSelected
-                      ? "border-zinc-500 bg-zinc-800/70"
-                      : "border-zinc-800/80 bg-zinc-900/50 hover:border-zinc-700"
+                      ? "bg-white/10"
+                      : "border-white/8 bg-white/[0.03] hover:bg-white/[0.06]"
                   }`}
+                  style={isSelected && !(isExpired || isExhausted) ? { borderColor: hexToRgba(accent, 0.5) } : undefined}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 min-w-0">
-                      <span className="font-medium text-zinc-200 truncate">{sub.name}</span>
+                      <span className="font-medium text-zinc-100 truncate">{sub.name}</span>
                       {(isExpired || isExhausted) && (
                         <span className="shrink-0 rounded bg-rose-500/20 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-rose-300 border border-rose-500/30">
                           {isExpired ? t(lang, "expired") : t(lang, "limitReached")}
@@ -726,12 +864,12 @@ export function App() {
                             handleRefreshSub(sub);
                           }}
                           disabled={refreshingSubId === sub.id}
-                          title="Обновить подписку"
-                          className="rounded p-1 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200 cursor-pointer"
+                          title={t(lang, "refreshSub")}
+                          className="rounded-lg p-1 text-zinc-400 hover:bg-white/10 hover:text-white cursor-pointer"
                         >
                           <RefreshCw
                             className={`h-3.5 w-3.5 ${
-                              refreshingSubId === sub.id ? "animate-spin text-zinc-200" : ""
+                              refreshingSubId === sub.id ? "animate-spin text-white" : ""
                             }`}
                           />
                         </button>
@@ -742,29 +880,29 @@ export function App() {
                           if (selectedSubId === sub.id) setSelectedSubId(null);
                           handleDeleteSub(sub.id);
                         }}
-                        title="Удалить"
-                        className="rounded p-1 text-zinc-500 hover:bg-zinc-800 hover:text-rose-400 cursor-pointer"
+                        title={t(lang, "delete")}
+                        className="rounded-lg p-1 text-zinc-400 hover:bg-white/10 hover:text-rose-400 cursor-pointer"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </div>
                   </div>
 
-                  <div className="mt-1 flex items-center justify-between text-[11px] text-zinc-500 tabular-nums">
+                  <div className="mt-1 flex items-center justify-between text-[11px] text-zinc-400 tabular-nums">
                     <span>{sub.node_count} {t(lang, "serversShort")}</span>
                     <span>{formatExpire(sub.expire_timestamp, lang)}</span>
                   </div>
 
                   {total > 0 && (
                     <div className="mt-2">
-                      <div className="mb-1 flex justify-between text-[10px] text-zinc-500 tabular-nums">
+                      <div className="mb-1 flex justify-between text-[10px] text-zinc-400 tabular-nums">
                         <span>{formatBytes(used)}</span>
                         <span>{formatBytes(total)}</span>
                       </div>
-                      <div className="h-1 w-full overflow-hidden rounded-full bg-zinc-800">
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
                         <div
-                          className="h-full rounded-full bg-zinc-300"
-                          style={{ width: `${pct}%` }}
+                          className="h-full rounded-full transition-all"
+                          style={{ width: `${pct}%`, backgroundColor: accent }}
                         />
                       </div>
                     </div>
@@ -781,38 +919,47 @@ export function App() {
         className={`relative z-10 flex-1 flex-col overflow-hidden ${
           mobileTab === "servers" ? "flex" : "hidden md:flex"
         }`}
-        style={
-          hasBgImage
-            ? { backgroundColor: hexToRgba(theme?.bg_color || "#09090b", Math.max(0.2, surfaceAlpha * 0.65)) }
-            : undefined
-        }
+        style={{
+          backgroundColor: isMinimal
+            ? theme.bg_color
+            : hexToRgba(theme.bg_color || "#060812", Math.max(0.18, surfaceAlpha * 0.42)),
+          backdropFilter: blurPx > 0 && hasBgImage ? `blur(${Math.max(4, blurPx / 2)}px)` : undefined,
+        }}
+        onClick={() => folderPickerNodeId && setFolderPickerNodeId(null)}
       >
         {/* GitHub Update Banner */}
         {updateInfo && (
-          <div className="flex items-center justify-between gap-3 border-b border-emerald-500/25 bg-emerald-500/10 px-5 py-2 text-[12px]">
+          <div
+            className="flex items-center justify-between gap-3 border-b px-5 py-2 text-[12px] backdrop-blur-md"
+            style={{
+              backgroundColor: hexToRgba(accent, 0.12),
+              borderColor: hexToRgba(accent, 0.3),
+            }}
+          >
             <div className="flex items-center gap-2 min-w-0">
-              <Download className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-              <span className="truncate text-zinc-200">
+              <Download className="h-3.5 w-3.5 shrink-0" style={{ color: accent }} />
+              <span className="truncate text-zinc-100">
                 {t(lang, "updateAvailable")} <b>NyxTun v{updateInfo.latest_version}</b>{" "}
-                <span className="text-zinc-400">({t(lang, "installed")} v{updateInfo.current_version})</span>
+                <span className="text-zinc-300">({t(lang, "installed")} v{updateInfo.current_version})</span>
               </span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
               <button
                 onClick={() => openUrl(updateInfo.download_url)}
-                className="rounded-md bg-emerald-500 px-2.5 py-1 text-[11px] font-semibold text-zinc-950 hover:bg-emerald-400 cursor-pointer"
+                className="rounded-lg px-2.5 py-1 text-[11px] font-semibold text-zinc-950 cursor-pointer"
+                style={{ backgroundColor: accent }}
               >
                 {status.platform === "android" ? t(lang, "downloadApk") : t(lang, "downloadExe")}
               </button>
               <button
                 onClick={() => openUrl(updateInfo.release_url)}
-                className="rounded-md border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-zinc-300 hover:bg-zinc-800 cursor-pointer"
+                className="rounded-lg border border-white/15 bg-black/30 px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:bg-white/10 cursor-pointer"
               >
                 GitHub
               </button>
               <button
                 onClick={() => setUpdateInfo(null)}
-                className="rounded p-1 text-zinc-400 hover:text-zinc-200 cursor-pointer"
+                className="rounded p-1 text-zinc-300 hover:text-white cursor-pointer"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -822,11 +969,11 @@ export function App() {
 
         {/* Deep Link Import Banner */}
         {deepLinkPrompt && (
-          <div className="flex items-center justify-between gap-3 border-b border-zinc-800 bg-zinc-900 px-5 py-2 text-[12px]">
+          <div className="flex items-center justify-between gap-3 border-b border-white/10 bg-black/35 backdrop-blur-md px-5 py-2 text-[12px]">
             <div className="flex items-center gap-2 min-w-0">
-              <Link2 className="h-3.5 w-3.5 shrink-0 text-zinc-300" />
+              <Link2 className="h-3.5 w-3.5 shrink-0 text-zinc-200" />
               <span className="truncate text-zinc-200">
-                Импорт ({deepLinkPrompt.kind === "url" ? "подписка" : "ключ"}):{" "}
+                {t(lang, "importLabel")} ({deepLinkPrompt.kind === "url" ? t(lang, "subscriptionWord") : t(lang, "keyWord")}):{" "}
                 <code className="text-zinc-400">{deepLinkPrompt.value}</code>
               </span>
             </div>
@@ -834,10 +981,10 @@ export function App() {
               <button
                 onClick={() => handleAddOrImport(deepLinkPrompt.value, deepLinkPrompt.name)}
                 disabled={isImporting}
-                className="flex items-center gap-1 rounded-md bg-zinc-100 px-2.5 py-1 text-[11px] font-semibold text-zinc-950 hover:bg-white cursor-pointer"
+                className="flex items-center gap-1 rounded-lg bg-zinc-100 px-2.5 py-1 text-[11px] font-semibold text-zinc-950 hover:bg-white cursor-pointer"
               >
                 <Check className="h-3 w-3" />
-                Добавить
+                {t(lang, "add")}
               </button>
               <button
                 onClick={() => setDeepLinkPrompt(null)}
@@ -851,40 +998,95 @@ export function App() {
 
         {/* Error Banner */}
         {errorBanner && (
-          <div className="flex items-center justify-between gap-3 border-b border-rose-500/25 bg-rose-500/10 px-5 py-2 text-[12px] text-rose-200">
+          <div className="flex items-center justify-between gap-3 border-b border-rose-500/30 bg-rose-500/15 backdrop-blur-md px-5 py-2 text-[12px] text-rose-100">
             <span className="truncate font-mono text-[11px]">{errorBanner}</span>
             <button
               onClick={() => setErrorBanner(null)}
-              className="rounded p-0.5 text-rose-300 hover:text-white cursor-pointer"
+              className="rounded p-0.5 text-rose-200 hover:text-white cursor-pointer"
             >
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
         )}
 
+        {/* Smart Folder Pills Bar */}
+        <div
+          className="flex items-center gap-1.5 overflow-x-auto no-scrollbar border-b border-white/8 px-5 py-2.5"
+          style={{
+            backgroundColor: isMinimal ? undefined : "rgba(0,0,0,0.18)",
+            backdropFilter: blurPx > 0 ? `blur(${Math.max(6, blurPx * 0.7)}px)` : undefined,
+          }}
+        >
+          {visibleFolders.map((folder) => {
+            const isActive = activeFolder.id === folder.id;
+            const count = folderCounts[folder.id] ?? 0;
+            const isFolderAuto = status.active_node_id === `auto:${folder.id}`;
+            return (
+              <button
+                key={folder.id}
+                onClick={() => setActiveFolderId(folder.id)}
+                className={`nyx-folder-pill flex shrink-0 items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[11.5px] font-medium cursor-pointer ${
+                  isActive
+                    ? "text-white shadow-sm"
+                    : "border-white/8 bg-white/[0.04] text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-100"
+                }`}
+                style={
+                  isActive
+                    ? {
+                        backgroundColor: hexToRgba(accent, 0.18),
+                        borderColor: hexToRgba(accent, glowEnabled ? 0.55 : 0.38),
+                        boxShadow: glowEnabled ? `0 0 18px -8px ${hexToRgba(accent, 0.65)}` : undefined,
+                      }
+                    : undefined
+                }
+              >
+                <FolderIcon
+                  icon={folder.icon}
+                  className="h-3.5 w-3.5 shrink-0"
+                />
+                <span>{folder.name}</span>
+                {isFolderAuto && <Zap className="h-3 w-3 shrink-0" style={{ color: accent }} />}
+                <span
+                  className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
+                    isActive ? "bg-white/15 text-white" : "bg-black/25 text-zinc-400"
+                  }`}
+                >
+                  {count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
         {/* Toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-zinc-800/70 bg-[#0d0d10] px-5 py-3">
-          <div className="relative flex-1 min-w-[200px]">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+        <div
+          className="flex flex-wrap items-center justify-between gap-2.5 border-b border-white/8 px-5 py-2.5"
+          style={{
+            backgroundColor: isMinimal ? undefined : "rgba(0,0,0,0.12)",
+          }}
+        >
+          <div className="relative flex-1 min-w-[180px]">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder={`${t(lang, "searchPlaceholder")} (${nodes.length})...`}
-              className="w-full rounded-md border border-zinc-800 bg-zinc-950 py-1.5 pl-8 pr-3 text-[12px] text-zinc-200 placeholder:text-zinc-600 focus:border-zinc-600 focus:outline-none"
+              placeholder={`${t(lang, "searchPlaceholder")} (${filteredNodes.length})...`}
+              className="w-full rounded-xl border border-white/10 bg-black/25 py-1.5 pl-9 pr-3 text-[12px] text-zinc-100 placeholder:text-zinc-500 focus:border-white/25 focus:outline-none"
             />
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1 flex-wrap">
             {PROTOCOLS.map((proto) => (
               <button
                 key={proto}
                 onClick={() => setProtocolFilter(proto)}
-                className={`rounded-md px-2 py-1 text-[11px] font-medium uppercase transition cursor-pointer ${
+                className={`rounded-lg px-2 py-1 text-[10.5px] font-semibold uppercase transition cursor-pointer ${
                   protocolFilter === proto
-                    ? "bg-zinc-200 text-zinc-950"
-                    : "bg-zinc-900 text-zinc-400 border border-zinc-800 hover:text-zinc-200"
+                    ? "text-zinc-950"
+                    : "bg-white/[0.04] text-zinc-400 border border-white/8 hover:text-zinc-100 hover:bg-white/[0.08]"
                 }`}
+                style={protocolFilter === proto ? { backgroundColor: accent } : undefined}
               >
                 {proto}
               </button>
@@ -893,23 +1095,11 @@ export function App() {
 
           <div className="flex items-center gap-1.5">
             <button
-              onClick={() => setOnlyFavorites((v) => !v)}
-              className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[12px] font-medium transition cursor-pointer ${
-                onlyFavorites
-                  ? "border-amber-500/40 bg-amber-500/10 text-amber-300"
-                  : "border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200"
-              }`}
-            >
-              <Star className={`h-3.5 w-3.5 ${onlyFavorites ? "fill-amber-400 text-amber-400" : ""}`} />
-              {t(lang, "favorites")}
-            </button>
-
-            <button
               onClick={() => setSortByPing((v) => !v)}
-              className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[12px] font-medium transition cursor-pointer ${
+              className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11.5px] font-medium transition cursor-pointer ${
                 sortByPing
-                  ? "border-zinc-600 bg-zinc-800 text-zinc-100"
-                  : "border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200"
+                  ? "border-white/25 bg-white/12 text-white"
+                  : "border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08]"
               }`}
             >
               <ArrowUpDown className="h-3.5 w-3.5" />
@@ -919,7 +1109,7 @@ export function App() {
             <button
               onClick={handlePingAll}
               disabled={isPinging || nodes.length === 0}
-              className="flex items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-800 px-2.5 py-1.5 text-[12px] font-medium text-zinc-100 hover:bg-zinc-700 disabled:opacity-40 transition cursor-pointer"
+              className="nyx-liquid-btn flex items-center gap-1.5 rounded-xl border border-white/12 px-2.5 py-1.5 text-[11.5px] font-medium text-white hover:bg-white/12 disabled:opacity-40 transition cursor-pointer"
             >
               {isPinging ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -933,22 +1123,84 @@ export function App() {
               onClick={openConnectionsModal}
               disabled={!status.connected}
               title={t(lang, "activeConnections")}
-              className="flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-[12px] font-medium text-zinc-300 hover:bg-zinc-800 disabled:opacity-40 transition cursor-pointer"
+              className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-[11.5px] font-medium text-zinc-200 hover:bg-white/[0.08] disabled:opacity-40 transition cursor-pointer"
             >
               {t(lang, "connections")}
             </button>
           </div>
         </div>
 
-        {/* Virtualized Server List */}
-        <div ref={listParentRef} className="flex-1 overflow-y-auto px-5 py-2.5">
+        {/* Virtualized Server List + Pinned Best Server Auto-Failover Card */}
+        <div ref={listParentRef} className="flex-1 overflow-y-auto px-5 py-3">
+          {/* Best Server (Per-Folder Auto Failover) Card */}
+          {currentFolderNodeCount > 0 && (
+            <button
+              onClick={() => handleSelectAutoFolder(activeFolder.id)}
+              className={`nyx-glass-card mb-2.5 flex w-full items-center justify-between rounded-2xl border px-4 py-3 text-left cursor-pointer ${
+                isCurrentFolderAutoActive && glowEnabled ? "nyx-cyber-border" : ""
+              }`}
+              style={{
+                borderColor: isCurrentFolderAutoActive
+                  ? hexToRgba(accent, 0.65)
+                  : "rgba(255,255,255,0.12)",
+                background: isCurrentFolderAutoActive
+                  ? `linear-gradient(135deg, ${hexToRgba(accent, 0.24)} 0%, ${hexToRgba(accent, 0.06)} 100%)`
+                  : "linear-gradient(135deg, rgba(255,255,255,0.07) 0%, rgba(255,255,255,0.02) 100%)",
+              }}
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border"
+                  style={{
+                    backgroundColor: hexToRgba(accent, isCurrentFolderAutoActive ? 0.26 : 0.14),
+                    borderColor: hexToRgba(accent, isCurrentFolderAutoActive ? 0.6 : 0.3),
+                    color: accent,
+                  }}
+                >
+                  <Zap className="h-4 w-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 text-[13px] font-semibold text-white">
+                    <span className="truncate">
+                      {t(lang, "bestServerTitle")} · {activeFolder.name}
+                    </span>
+                    {isCurrentFolderAutoActive && (
+                      <span
+                        className="shrink-0 rounded-full px-2 py-0.5 text-[9.5px] font-bold uppercase tracking-wide"
+                        style={{
+                          backgroundColor: hexToRgba(accent, 0.25),
+                          color: accent,
+                        }}
+                      >
+                        Active
+                      </span>
+                    )}
+                  </div>
+                  <div className="truncate text-[11px] text-zinc-400">
+                    {t(lang, "bestServerDesc")} ({currentFolderNodeCount} {t(lang, "serversShort")})
+                  </div>
+                </div>
+              </div>
+              <div
+                className="ml-3 shrink-0 rounded-lg border px-2.5 py-1 text-[10.5px] font-semibold"
+                style={{
+                  borderColor: hexToRgba(accent, 0.4),
+                  color: isCurrentFolderAutoActive ? "#09090b" : accent,
+                  backgroundColor: isCurrentFolderAutoActive ? accent : hexToRgba(accent, 0.10),
+                }}
+              >
+                AUTO
+              </div>
+            </button>
+          )}
+
           {filteredNodes.length === 0 ? (
-            <div className="flex h-full flex-col items-center justify-center text-zinc-500">
-              <Shield className="mb-2.5 h-8 w-8 text-zinc-700" />
-              <p className="text-[13px] font-medium text-zinc-400">
+            <div className="flex h-64 flex-col items-center justify-center text-zinc-400">
+              <Shield className="mb-2.5 h-8 w-8 text-zinc-600" />
+              <p className="text-[13px] font-medium text-zinc-300">
                 {nodes.length === 0 ? t(lang, "noServers") : t(lang, "nothingFound")}
               </p>
-              <p className="mt-0.5 text-[12px] text-zinc-600">
+              <p className="mt-0.5 text-[12px] text-zinc-500">
                 {nodes.length === 0 ? t(lang, "addLeftHint") : t(lang, "changeFilterHint")}
               </p>
             </div>
@@ -963,6 +1215,7 @@ export function App() {
               {rowVirtualizer.getVirtualItems().map((virtualRow) => {
                 const node = filteredNodes[virtualRow.index];
                 const isActive = status.active_node_id === node.id;
+                const isPickerOpen = folderPickerNodeId === node.id;
 
                 return (
                   <div
@@ -974,29 +1227,49 @@ export function App() {
                       width: "100%",
                       height: `${virtualRow.size}px`,
                       transform: `translateY(${virtualRow.start}px)`,
+                      zIndex: isPickerOpen ? 30 : 1,
                     }}
-                    className="pb-1"
+                    className="pb-1.5"
                   >
-                    <button
+                    <div
                       onClick={() => handleSelectNode(node.id)}
-                      className={`flex h-full w-full items-center justify-between rounded-lg border px-3.5 text-left transition cursor-pointer ${
+                      role="button"
+                      tabIndex={0}
+                      className={`nyx-glass-card relative flex h-full w-full items-center justify-between rounded-xl border px-3.5 text-left cursor-pointer ${
                         isActive
-                          ? "border-zinc-500 bg-zinc-800/75"
-                          : "border-zinc-800/70 bg-[#101014] hover:border-zinc-700 hover:bg-[#141419]"
+                          ? "bg-white/10"
+                          : "border-white/8 bg-white/[0.03] hover:bg-white/[0.06]"
                       }`}
+                      style={
+                        isActive
+                          ? {
+                              borderColor: hexToRgba(accent, glowEnabled ? 0.6 : 0.42),
+                              boxShadow: glowEnabled
+                                ? `0 0 20px -10px ${hexToRgba(accent, 0.7)}, inset 0 1px 0 rgba(255,255,255,0.16)`
+                                : undefined,
+                            }
+                          : undefined
+                      }
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         <div
                           className={`h-2 w-2 shrink-0 rounded-full ${
-                            isActive
-                              ? status.connected
-                                ? "bg-emerald-400"
-                                : "bg-zinc-200"
-                              : "bg-zinc-700"
+                            isActive ? "" : "bg-zinc-600"
                           }`}
+                          style={
+                            isActive
+                              ? {
+                                  backgroundColor: status.connected ? accent : "#e4e4e7",
+                                  boxShadow:
+                                    status.connected && glowEnabled
+                                      ? `0 0 8px ${accent}`
+                                      : undefined,
+                                }
+                              : undefined
+                          }
                         />
                         {node.country && (
-                          <span className="shrink-0 rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-300">
+                          <span className="shrink-0 rounded-md bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-200">
                             {node.country}
                           </span>
                         )}
@@ -1004,37 +1277,78 @@ export function App() {
                           <div className="truncate text-[12.5px] font-medium text-zinc-100">
                             {node.name}
                           </div>
-                          <div className="truncate font-mono text-[11px] text-zinc-500">
+                          <div className="truncate font-mono text-[10.5px] text-zinc-400">
                             {node.address}:{node.port}
                           </div>
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2.5 shrink-0 ml-3">
-                        <span className="rounded border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-zinc-400">
+                      <div className="flex items-center gap-1.5 shrink-0 ml-3">
+                        <span className="rounded-md border border-white/10 bg-black/25 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-zinc-300">
                           {node.protocol}
                         </span>
                         <div
-                          className={`w-14 text-right font-mono text-[12px] tabular-nums ${latencyColor(
+                          className={`w-14 text-right font-mono text-[11.5px] tabular-nums ${latencyColor(
                             node.latency_ms
                           )}`}
                         >
                           {node.latency_ms != null ? `${node.latency_ms} ms` : "—"}
                         </div>
-                        <span
-                          role="button"
+
+                        {/* Folder Pin Quick Popover */}
+                        <div className="relative">
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setFolderPickerNodeId(isPickerOpen ? null : node.id);
+                            }}
+                            title={t(lang, "assignFolder")}
+                            className="rounded-lg p-1 text-zinc-400 hover:bg-white/10 hover:text-white cursor-pointer"
+                          >
+                            <FolderPlus className="h-3.5 w-3.5" />
+                          </button>
+
+                          {isPickerOpen && (
+                            <div
+                              onClick={(e) => e.stopPropagation()}
+                              className="nyx-glass absolute right-0 top-8 z-40 w-44 rounded-xl border border-white/15 bg-[#0c1120]/95 p-1.5 shadow-2xl backdrop-blur-xl"
+                            >
+                              <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                                {t(lang, "assignFolder")}
+                              </div>
+                              {assignableFolders.map((f) => {
+                                const pinned = f.node_ids.includes(node.id);
+                                return (
+                                  <button
+                                    key={f.id}
+                                    onClick={() => handleToggleNodeInFolder(f.id, node.id)}
+                                    className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-[11.5px] text-zinc-200 hover:bg-white/10 cursor-pointer"
+                                  >
+                                    <span className="flex items-center gap-1.5 truncate">
+                                      <FolderIcon icon={f.icon} className="h-3 w-3 text-zinc-400" />
+                                      <span className="truncate">{f.name}</span>
+                                    </span>
+                                    {pinned && <Check className="h-3.5 w-3.5 shrink-0" style={{ color: accent }} />}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+
+                        <button
                           onClick={(e) => handleToggleFavorite(e, node.id)}
-                          title={node.is_favorite ? "Убрать из избранного" : "В избранное"}
-                          className="rounded p-1 text-zinc-500 hover:bg-zinc-800 hover:text-amber-400"
+                          title={node.is_favorite ? t(lang, "removeFav") : t(lang, "addFav")}
+                          className="rounded-lg p-1 text-zinc-400 hover:bg-white/10 hover:text-amber-400 cursor-pointer"
                         >
                           <Star
                             className={`h-3.5 w-3.5 ${
                               node.is_favorite ? "fill-amber-400 text-amber-400" : ""
                             }`}
                           />
-                        </span>
+                        </button>
                       </div>
-                    </button>
+                    </div>
                   </div>
                 );
               })}
@@ -1045,14 +1359,18 @@ export function App() {
 
       {/* Mobile Bottom Navigation Bar */}
       <nav
-        className="relative z-20 grid grid-cols-4 border-t border-zinc-800/80 md:hidden pb-safe"
-        style={{ backgroundColor: hexToRgba(theme?.surface_color || "#101013", 0.96) }}
+        className="relative z-20 grid grid-cols-4 border-t border-white/10 md:hidden pb-safe"
+        style={{
+          backgroundColor: hexToRgba(theme.surface_color || "#0d1222", 0.90),
+          backdropFilter: blurPx > 0 ? `blur(${blurPx}px)` : undefined,
+        }}
       >
         <button
           onClick={() => switchMobileTab("home")}
           className={`flex flex-col items-center justify-center gap-1 py-2.5 text-[10px] font-medium transition ${
-            mobileTab === "home" ? "text-zinc-100" : "text-zinc-500"
+            mobileTab === "home" ? "text-white" : "text-zinc-500"
           }`}
+          style={mobileTab === "home" ? { color: accent } : undefined}
         >
           <Power className="h-4 w-4" />
           <span>{t(lang, "navHome")}</span>
@@ -1060,8 +1378,9 @@ export function App() {
         <button
           onClick={() => switchMobileTab("servers")}
           className={`flex flex-col items-center justify-center gap-1 py-2.5 text-[10px] font-medium transition ${
-            mobileTab === "servers" ? "text-zinc-100" : "text-zinc-500"
+            mobileTab === "servers" ? "text-white" : "text-zinc-500"
           }`}
+          style={mobileTab === "servers" ? { color: accent } : undefined}
         >
           <Server className="h-4 w-4" />
           <span>
@@ -1104,14 +1423,14 @@ export function App() {
 
       {/* TUN Admin Elevation Modal */}
       {tunAdminPrompt && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4">
-          <div className="w-full max-w-md rounded-xl border border-zinc-800 bg-[#101014] p-5 shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-md p-4">
+          <div className="nyx-glass w-full max-w-md rounded-2xl border border-white/12 bg-[#0c1120]/95 p-5 shadow-2xl">
             <div className="flex items-start gap-3">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-400 border border-amber-500/30">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-400 border border-amber-500/30">
                 <ShieldAlert className="h-4 w-4" />
               </div>
               <div>
-                <h2 className="text-[13px] font-semibold text-zinc-100">
+                <h2 className="text-[13px] font-semibold text-white">
                   {t(lang, "adminRequired")}
                 </h2>
                 <p className="mt-1 text-[12px] leading-relaxed text-zinc-400">
@@ -1123,13 +1442,14 @@ export function App() {
             <div className="mt-5 flex items-center justify-end gap-2">
               <button
                 onClick={handleCancelTunAdmin}
-                className="rounded-md border border-zinc-700 bg-zinc-900 px-3.5 py-1.5 text-[12px] font-medium text-zinc-300 hover:bg-zinc-800 cursor-pointer"
+                className="rounded-xl border border-white/15 bg-white/5 px-3.5 py-1.5 text-[12px] font-medium text-zinc-200 hover:bg-white/10 cursor-pointer"
               >
                 {t(lang, "cancelProxy")}
               </button>
               <button
                 onClick={handleRelaunchAdmin}
-                className="rounded-md bg-zinc-100 px-3.5 py-1.5 text-[12px] font-semibold text-zinc-950 hover:bg-white cursor-pointer"
+                className="rounded-xl px-3.5 py-1.5 text-[12px] font-semibold text-zinc-950 cursor-pointer"
+                style={{ backgroundColor: accent }}
               >
                 {t(lang, "relaunchAdmin")}
               </button>

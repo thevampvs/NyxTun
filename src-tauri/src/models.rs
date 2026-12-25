@@ -28,6 +28,84 @@ impl Default for AppSplitMode {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ServerFolder {
+    pub id: String,
+    pub name: String,
+    /// "globe" | "star" | "zap" | "download" | "signal" | "layers" | "folder"
+    pub icon: String,
+    pub enabled: bool,
+    pub built_in: bool,
+    pub node_ids: Vec<String>,
+}
+
+impl Default for ServerFolder {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            icon: "folder".to_string(),
+            enabled: true,
+            built_in: false,
+            node_ids: Vec::new(),
+        }
+    }
+}
+
+pub fn default_folders() -> Vec<ServerFolder> {
+    vec![
+        ServerFolder {
+            id: "all".to_string(),
+            name: "Все".to_string(),
+            icon: "globe".to_string(),
+            enabled: true,
+            built_in: true,
+            node_ids: Vec::new(),
+        },
+        ServerFolder {
+            id: "favorites".to_string(),
+            name: "Избранное".to_string(),
+            icon: "star".to_string(),
+            enabled: true,
+            built_in: true,
+            node_ids: Vec::new(),
+        },
+        ServerFolder {
+            id: "fast".to_string(),
+            name: "Быстрые".to_string(),
+            icon: "zap".to_string(),
+            enabled: true,
+            built_in: true,
+            node_ids: Vec::new(),
+        },
+        ServerFolder {
+            id: "torrent".to_string(),
+            name: "Торренты".to_string(),
+            icon: "download".to_string(),
+            enabled: true,
+            built_in: true,
+            node_ids: Vec::new(),
+        },
+        ServerFolder {
+            id: "lte".to_string(),
+            name: "LTE / Обход".to_string(),
+            icon: "signal".to_string(),
+            enabled: true,
+            built_in: true,
+            node_ids: Vec::new(),
+        },
+        ServerFolder {
+            id: "other".to_string(),
+            name: "Остальные".to_string(),
+            icon: "layers".to_string(),
+            enabled: true,
+            built_in: true,
+            node_ids: Vec::new(),
+        },
+    ]
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ThemeConfig {
@@ -39,21 +117,45 @@ pub struct ThemeConfig {
     pub bg_blur: u8,
     pub bg_dim: u8,
     pub panel_opacity: u8,
+    /// "liquid_glass" | "frosted" | "cyber" | "minimal"
+    pub style_preset: String,
+    /// "aurora" | "waves" | "orbs" | "mesh" | "grid" | "none"
+    pub bg_effect: String,
+    pub effect_speed: u8,
+    pub effect_intensity: u8,
+    pub glass_blur: u8,
+    pub border_glow: bool,
+    pub reduce_motion: bool,
 }
 
 impl Default for ThemeConfig {
     fn default() -> Self {
         Self {
-            name: "Obsidian".to_string(),
-            accent: "#10b981".to_string(),
-            bg_color: "#09090b".to_string(),
-            surface_color: "#101013".to_string(),
+            name: "Liquid Glass".to_string(),
+            accent: "#38bdf8".to_string(),
+            bg_color: "#060812".to_string(),
+            surface_color: "#0d1222".to_string(),
             bg_image: String::new(),
-            bg_blur: 8,
-            bg_dim: 65,
-            panel_opacity: 88,
+            bg_blur: 10,
+            bg_dim: 62,
+            panel_opacity: 72,
+            style_preset: "liquid_glass".to_string(),
+            bg_effect: "aurora".to_string(),
+            effect_speed: 50,
+            effect_intensity: 65,
+            glass_blur: 18,
+            border_glow: true,
+            reduce_motion: false,
         }
     }
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_failover_interval() -> u16 {
+    25
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -72,6 +174,14 @@ pub struct AppSettings {
     pub autostart: bool,
     pub start_minimized: bool,
     pub show_notification: bool,
+    #[serde(default = "default_true")]
+    pub auto_failover: bool,
+    #[serde(default = "default_failover_interval")]
+    pub failover_interval_sec: u16,
+    #[serde(default = "default_true")]
+    pub anti_dpi: bool,
+    #[serde(default = "default_folders")]
+    pub folders: Vec<ServerFolder>,
     pub app_split_mode: AppSplitMode,
     pub split_apps: Vec<String>,
     pub direct_domains: Vec<String>,
@@ -95,6 +205,10 @@ impl Default for AppSettings {
             autostart: false,
             start_minimized: false,
             show_notification: true,
+            auto_failover: true,
+            failover_interval_sec: 25,
+            anti_dpi: true,
+            folders: default_folders(),
             app_split_mode: AppSplitMode::All,
             split_apps: Vec::new(),
             direct_domains: Vec::new(),
@@ -169,6 +283,8 @@ pub struct PersistedStore {
     pub subscriptions: Vec<SubscriptionInfo>,
     pub nodes: Vec<ServerNode>,
     pub active_node_id: Option<String>,
+    #[serde(default)]
+    pub active_folder_id: Option<String>,
     pub recent_node_ids: Vec<String>,
     #[serde(default)]
     pub favorite_node_ids: Vec<String>,
@@ -185,6 +301,7 @@ pub struct ConnectionStatus {
     pub platform: String,
     pub active_node_id: Option<String>,
     pub active_node_name: Option<String>,
+    pub active_folder_id: Option<String>,
     pub clash_port: Option<u16>,
     pub error: Option<String>,
 }
