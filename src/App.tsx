@@ -608,55 +608,36 @@ export function App() {
         }}
       >
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-white/8 px-4 py-3.5">
-          <div className="flex items-center gap-2.5">
-            <img
-              src="/nyxtun-logo.png"
-              alt="NyxTun"
-              className="h-8 w-8 rounded-xl object-cover shadow-md ring-1 ring-white/10"
-            />
-            <div className="leading-tight">
-              <div className="flex items-center gap-1.5 text-[13.5px] font-semibold tracking-tight text-white">
-                NyxTun
-                <span className="rounded bg-white/10 px-1.5 py-0.5 text-[9px] font-semibold text-zinc-300">
-                  v0.3
-                </span>
-              </div>
-              <div className="text-[11px] text-zinc-400">sing-box · {settings.anti_dpi ? "Anti-DPI" : "core"}</div>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1.5">
+        <div className="flex items-center justify-between border-b border-white/8 px-4 py-2.5">
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-lg px-2 py-0.5 text-[11px] font-medium border ${
+              status.connected
+                ? "text-white"
+                : "bg-black/25 text-zinc-400 border-white/10"
+            }`}
+            style={
+              status.connected
+                ? {
+                    backgroundColor: hexToRgba(accent, 0.16),
+                    borderColor: hexToRgba(accent, 0.45),
+                    color: accent,
+                  }
+                : undefined
+            }
+          >
             <span
-              className={`inline-flex items-center gap-1.5 rounded-lg px-2 py-0.5 text-[11px] font-medium border ${
-                status.connected
-                  ? "text-white"
-                  : "bg-black/25 text-zinc-400 border-white/10"
-              }`}
-              style={
-                status.connected
-                  ? {
-                      backgroundColor: hexToRgba(accent, 0.16),
-                      borderColor: hexToRgba(accent, 0.45),
-                      color: accent,
-                    }
-                  : undefined
-              }
-            >
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${status.connected ? "" : "bg-zinc-600"}`}
-                style={status.connected ? { backgroundColor: accent } : undefined}
-              />
-              {status.connected ? "Online" : "Offline"}
-            </span>
-            <button
-              onClick={openSettingsModal}
-              title={t(lang, "settings")}
-              className="rounded-lg border border-white/10 bg-white/5 p-1.5 text-zinc-300 hover:bg-white/10 hover:text-white transition cursor-pointer"
-            >
-              <Settings className="h-3.5 w-3.5" />
-            </button>
-          </div>
+              className={`h-1.5 w-1.5 rounded-full ${status.connected ? "" : "bg-zinc-600"}`}
+              style={status.connected ? { backgroundColor: accent } : undefined}
+            />
+            {status.connected ? "Online" : "Offline"}
+          </span>
+          <button
+            onClick={openSettingsModal}
+            title={t(lang, "settings")}
+            className="rounded-lg border border-white/10 bg-white/5 p-1.5 text-zinc-300 hover:bg-white/10 hover:text-white transition cursor-pointer"
+          >
+            <Settings className="h-3.5 w-3.5" />
+          </button>
         </div>
 
         {/* Hero Connection Control */}
